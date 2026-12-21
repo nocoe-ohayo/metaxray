@@ -2,7 +2,7 @@
 
 **Your photo knows where you live. MetaXray shows you exactly what it
 carries, strips it, and proves it's gone — without uploading a single byte.**
-**你的照片知道你住哪。MetaXray 把它藏的东西全摊开给你看，删干净，再证明删干净了——全程零上传。**
+**Your photo knows where you live. MetaXray shows everything it's carrying, strips it, and proves it's gone — zero upload.**
 
 [![CI](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/nocoe-ohayo/metaxray/actions/workflows/codeql.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/codeql.yml)
@@ -40,11 +40,11 @@ asserts zero outbound requests; the page itself ships CSP
 rule IDs only — no filename, no coordinates, nothing to leak) and post
 your before/after:
 
-![MetaXray share card example: 100/100 before, 0/100 after re-audit, 0 bytes uploaded](docs/share-card.png)
+![MetaXray demo: 100/100 before, GPS/XMP/trailing findings, byte coverage](docs/demo-screenshot.png)
 
 Formats: **JPEG · PNG · WebP · HEIC/HEIF**, single file or batch.
 Full threat model (A1–A4), invariants (I1–I3), and honest non-goals:
-[`SPEC.md`](SPEC.md). 中文推广文案在 [`docs/promo/`](docs/promo/)。
+[`SPEC.md`](SPEC.md). Launch copy drafts live in [`docs/promo/`](docs/promo/).
 
 ## Why
 
@@ -183,10 +183,10 @@ history: [`CHANGELOG.md`](CHANGELOG.md).
 
 [MIT](LICENSE)
 
-## nocoe 的 Android 安全工具箱
+## nocoe's Android security toolbox
 
-- **MetaXray**（本仓库）— 零上传图片元数据审计/清洗，浏览器本地跑，复查 100→0
-- [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — 国产 Android SDK 指纹库 + 检测 CLI，56 个 SDK
-- [APKHawk](https://github.com/nocoe-ohayo/apkhawk) — 零依赖 APK 安全扫描 CLI，30 条规则，SARIF 输出
-- [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 13 个 Agent Skills，让 AI 像 Android 安全研究员一样审计 APK
-- [VulnTriage MCP](https://github.com/nocoe-ohayo/vulntriage-mcp) — 确定性漏洞分级 MCP 工具：评分/CVSS/查重/Jira 草稿
+- **MetaXray** (this repo) — zero-upload image metadata audit/scrub in the browser, re-audit 100→0
+- [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — Chinese Android SDK fingerprint database + detector CLI, 56 SDKs
+- [APKHawk](https://github.com/nocoe-ohayo/apkhawk) — zero-dependency APK security scanner CLI, 30 rules, SARIF output
+- [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 13 agent skills that audit APKs like an Android security researcher
+- [VulnTriage MCP](https://github.com/nocoe-ohayo/vulntriage-mcp) — deterministic vuln triage MCP tools: scoring / CVSS / dedupe / Jira drafts

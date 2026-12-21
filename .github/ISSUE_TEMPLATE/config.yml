@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/nocoe-ohayo/metaxray/security/advisories/new
+    about: Report parser bypasses / exfiltration issues privately, not as public issues.

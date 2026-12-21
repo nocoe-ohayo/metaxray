@@ -1,0 +1,35 @@
+name: Bug report
+description: Something parsed, scrubbed, or verified incorrectly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach real photos or real metadata.** Reproduce with the
+        built-in synthetic sample, or describe the container structure
+        (segment/chunk/box kinds and offsets) with fake values.
+  - type: input
+    id: format
+    attributes:
+      label: Format
+      placeholder: JPEG / PNG / WebP / HEIC, Mode A or B, single or batch
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Findings shown, residual score, warnings, exported result
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: Browser + version, or Node version for the test harness

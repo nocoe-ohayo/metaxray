@@ -88,7 +88,7 @@ describe('review fixes: png/webp unknown carriers', () => {
     const b = concat([
       base.subarray(0, iendAt),
       pngChunk('prVt', enc('hidden-secret')),
-      pngChunk('tRNS', new Uint8Array([0, 0])),
+      pngChunk('tRNS', new Uint8Array([0, 0, 0, 0, 0, 0])), // truecolour tRNS is exactly 6
       base.subarray(iendAt),
     ]);
     const p = parseMedia(b);

@@ -47,6 +47,70 @@ export interface AuditReport {
   residual_score: number;
 }
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+// Bounded parsing (I3): a 1 MiB file of empty COM/tEXt chunks must not
+// become 262k findings / a 79 MB JSON receipt. Consecutive same-kind
+// segments coalesce into one span; past the cap the parse is rejected
+// rather than allocating without bound.
+export const MAX_SEGMENTS = 4096;
+export const MAX_TAGS = 4096;
+export const MAX_FINDINGS = 1024;
+export const MAX_WARNINGS = 128;
+
+/** Append a segment, coalescing a contiguous run of the same kind/class.
+ *  Returns false when the segment cap is hit (caller errors out). */
+export function pushSegment(segments: Segment[], seg: Segment): boolean {
+  const last = segments[segments.length - 1];
+  // APPn segments are distinct carriers (ICC vs MP Extension APP2 must
+  // not merge: keepIcc treats them differently).
+  if (last && last.kind === seg.kind && !seg.kind.startsWith('APP')
+      && last.classification === seg.classification
+      && last.offset + last.length === seg.offset) {
+    last.length += seg.length;
+    return true;
+  }
+  if (segments.length >= MAX_SEGMENTS) return false;
+  segments.push(seg);
+  return true;
+}
+
+/** Tag collector with a hard cap; overflow is counted, not stored. */
+export interface TagSink { tags: Tag[]; suppressed: number }
+export const newTagSink = (): TagSink => ({ tags: [], suppressed: 0 });
+export function addTag(sink: TagSink, tag: Tag): void {
+  // Cap stored value length too: a hostile string field must not bloat
+  // the JSON receipt (findings preview at 80 chars anyway).
+  const capped = tag.value.length > 512
+    ? { ...tag, value: `${tag.value.slice(0, 512)}…<${tag.value.length} chars total>` }
+    : tag;
+  if (sink.tags.length >= MAX_TAGS) { sink.suppressed++; return; }
+  sink.tags.push(capped);
+}
+export function addTags(sink: TagSink, tags: Tag[]): void {
+  for (const t of tags) addTag(sink, t);
+}
+/** Final tag list; a suppressed overflow becomes one aggregated tag so
+ *  the audit still reports that more metadata existed than was listed. */
+export function finishTags(sink: TagSink): Tag[] {
+  if (sink.suppressed > 0) {
+    sink.tags.push({ key: 'AggregatedTags', offset: 0, length: 0,
+      value: `+${sink.suppressed} more metadata tags aggregated (cap ${MAX_TAGS})` });
+  }
+  return sink.tags;
+}
+
+/** Dedupe + cap warnings; overflow collapses into one summary line. */
+export function capWarnings(warnings: string[]): string[] {
+  const seen = new Set<string>(); const out: string[] = [];
+  let suppressed = 0;
+  for (const w of warnings) {
+    if (seen.has(w)) { suppressed++; continue; }
+    seen.add(w);
+    if (out.length >= MAX_WARNINGS) { suppressed++; continue; }
+    out.push(w);
+  }
+  if (suppressed > 0) out.push(`…and ${suppressed} more warnings aggregated`);
+  return out;
+}
 /** Shared decoder: decode() without {stream:true} is stateless, safe to reuse. */
 export const LATIN1 = new TextDecoder('latin1');
 export function previewText(s: string, max = 80): string {

@@ -1,5 +1,5 @@
-import type { ParsedMedia, Result, Segment, Tag, Finding } from '../../types.js';
-import { ok, err, bytesPreview, asciiAt, LATIN1 } from '../../types.js';
+import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
+import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 
@@ -55,7 +55,10 @@ const SAFE_LENGTHS: Record<string, (len: number) => boolean> = {
   sBIT: (n) => n >= 1 && n <= 4,
   bKGD: (n) => n === 1 || n === 2 || n === 6,
   hIST: (n) => n % 2 === 0 && n <= 512, // one u16 per palette entry (<=256)
-  tRNS: (n) => n <= 256, // palette alpha table is the largest legal form
+  // tRNS length depends on IHDR colour type; checked separately below.
+  fdAT: (n) => n >= 4, // u32 sequence number + frame data
+  pHYs: (n) => n === 9,
+  tIME: (n) => n === 7,
   acTL: (n) => n === 8,
   fcTL: (n) => n === 26,
 };
@@ -65,7 +68,8 @@ const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && typ
 export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   if (b.byteLength < 8 || PNG_SIG.some((v, idx) => b[idx] !== v)) return err('MALFORMED', 'PNG: bad signature');
   const segments: Segment[] = [{ offset: 0, length: 8, kind: 'SIGNATURE', label: 'PNG signature', classification: 'structural' }];
-  const tags: Tag[] = []; const warnings: string[] = []; const extra: Finding[] = [];
+  const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
+  let colourType = -1;
   let dimensions: ParsedMedia['dimensions'];
   let i = 8; let sawIend = false;
   const u32 = (o: number): number => ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
@@ -76,8 +80,25 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     const data = b.subarray(i + 8, i + 8 + len);
     const storedCrc = u32(i + 8 + len);
     if (crc32(b.subarray(i + 4, i + 8 + len)) !== storedCrc) warnings.push(`PNG: CRC mismatch in ${type} at ${i}`);
-    const badSafeLength = SAFE_ANCILLARY.has(type) && SAFE_LENGTHS[type] !== undefined
-      && !SAFE_LENGTHS[type]!(len);
+    // Critical chunks have exact spec lengths too: IHDR 13, IEND 0,
+    // PLTE a multiple of 3 up to 768. An oversized IHDR/IEND/PLTE tail
+    // is a stash; scrub rebuilds the canonical chunk.
+    const badCriticalLength =
+      (type === 'IHDR' && len !== 13)
+      || (type === 'IEND' && len !== 0)
+      || (type === 'PLTE' && (len === 0 || len % 3 !== 0 || len > 768));
+    if (badCriticalLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
+    // tRNS: palette (3) <=256 alpha bytes, greyscale (0) exactly 2,
+    // truecolour (2) exactly 6, alpha types (4/6) must not carry tRNS.
+    const badTrns = type === 'tRNS' && !(
+      colourType === 3 ? len >= 1 && len <= 256
+      : colourType === 0 ? len === 2
+      : colourType === 2 ? len === 6
+      : colourType === -1 ? len <= 256
+      : false);
+    const badSafeLength = badTrns
+      || ((SAFE_ANCILLARY.has(type) || META.has(type)) && SAFE_LENGTHS[type] !== undefined
+        && !SAFE_LENGTHS[type]!(len));
     if (badSafeLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
     const unknownAncillary = isAncillary(type) && !META.has(type)
       && (!SAFE_ANCILLARY.has(type) || badSafeLength);
@@ -85,13 +106,16 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     // refuse the file, and we cannot prove it is rendering data.
     const unknownCritical = !isAncillary(type) && !KNOWN_CRITICAL.has(type);
     if (unknownCritical) warnings.push(`PNG: unknown critical chunk ${type}; treated as metadata carrier`);
-    segments.push({ offset: i, length: 12 + len, kind: type, label: type,
-      classification: META.has(type) || unknownAncillary || unknownCritical ? 'metadata' : 'image', preview: bytesPreview(data) });
+    if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
+      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength ? 'metadata' : 'image', preview: bytesPreview(data) })) {
+      return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
+    }
     if (type === 'IHDR' && len >= 8) dimensions = { width: u32(i + 8), height: u32(i + 12) };
-    if (unknownCritical) {
-      tags.push({ key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    if (type === 'IHDR' && len >= 10) colourType = data[9]!;
+    if (unknownCritical || badCriticalLength) {
+      addTag(sink, { key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (unknownAncillary) {
-      tags.push({ key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+      addTag(sink, { key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (type === 'tEXt' || type === 'iTXt') {
       const nul = data.indexOf(0);
       const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
@@ -104,36 +128,41 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       }
       const val = bytesPreview(data.subarray(valOff), 160);
       // XML:com.adobe.xmp carries an XMP packet
-      tags.push({ key: /xmp/i.test(key) ? 'XMP' : key, value: val, offset: i, length: 12 + len });
+      addTag(sink, { key: /xmp/i.test(key) ? 'XMP' : key, value: val, offset: i, length: 12 + len });
     } else if (type === 'zTXt') {
       const nul = data.indexOf(0);
       const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
-      tags.push({ key, value: `<zlib-compressed, ${len} bytes; not inflated during audit>`, offset: i, length: 12 + len });
+      addTag(sink, { key, value: `<zlib-compressed, ${len} bytes; not inflated during audit>`, offset: i, length: 12 + len });
     } else if (type === 'eXIf') {
-      const r = parseExif(data, i + 8); tags.push(...r.tags); warnings.push(...r.warnings);
+      const r = parseExif(data, i + 8); addTags(sink, r.tags); warnings.push(...r.warnings);
+      if (r.tags.length === 0) addTag(sink, { key: 'MakerNote', value: `malformed EXIF: ${bytesPreview(data, 80)}`, offset: i, length: 12 + len });
     } else if (type === 'iCCP') {
-      tags.push({ key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
+      addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
     } else if (type === 'tIME') {
       // Report even a malformed tIME: Mode A deletes it either way.
       const value = len >= 7
         ? `${(data[0]! << 8) | data[1]!}-${data[2]}-${data[3]} ${data[4]}:${data[5]}:${data[6]}`
         : bytesPreview(data, 120);
-      tags.push({ key: 'ModifyDate', value, offset: i, length: 12 + len });
+      addTag(sink, { key: 'ModifyDate', value, offset: i, length: 12 + len });
     } else if (type === 'pHYs') {
       const value = len >= 9
         ? `${((data[0]! << 24) | (data[1]! << 16) | (data[2]! << 8) | data[3]!) >>> 0}x${((data[4]! << 24) | (data[5]! << 16) | (data[6]! << 8) | data[7]!) >>> 0} unit=${data[8]}`
         : bytesPreview(data, 120);
-      tags.push({ key: 'pHYs', value, offset: i, length: 12 + len });
+      addTag(sink, { key: 'pHYs', value, offset: i, length: 12 + len });
     }
     i += 12 + len;
     if (type === 'IEND') { sawIend = true; break; }
   }
   if (!sawIend) warnings.push('PNG: no IEND chunk');
   if (sawIend && i < b.byteLength) {
-    segments.push({ offset: i, length: b.byteLength - i, kind: 'TRAILING', label: 'Bytes after IEND', classification: 'trailing', preview: bytesPreview(b.subarray(i)) });
+    if (!pushSegment(segments, { offset: i, length: b.byteLength - i, kind: 'TRAILING', label: 'Bytes after IEND', classification: 'trailing', preview: bytesPreview(b.subarray(i)) })) {
+      return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
+    }
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: i, length: b.byteLength - i, key: 'TrailingBytes', preview: bytesPreview(b.subarray(i)), remediation: 'Truncate after IEND (either mode)' });
   }
+  const tags = finishTags(sink);
   const findings = [...classifyTags(tags), ...extra];
-  return ok(dimensions ? { format: 'png', dimensions, segments, tags, findings, warnings }
-                       : { format: 'png', segments, tags, findings, warnings });
+  const capped = capWarnings(warnings);
+  return ok(dimensions ? { format: 'png', dimensions, segments, tags, findings, warnings: capped }
+                       : { format: 'png', segments, tags, findings, warnings: capped });
 }

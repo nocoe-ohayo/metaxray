@@ -141,7 +141,9 @@ an in-memory JPEG with fake GPS/serial/XMP/trailing payload, no real PII.
   (localhost/blob/data allowed) and zero CSP violations
   (`npm run test:e2e`, passing). Export clicks and Mode B are not
   covered by that test.
-- Bounded parsing: 50 MiB cap, IFD depth/tag limits, cyclic-pointer guard.
+- Bounded parsing: 50 MiB cap, ≤4096 segments/chunks/boxes (same-kind
+  runs coalesce), ≤4096 tags, ≤1024 findings (repeats aggregate),
+  IFD depth/tag limits, cyclic-pointer guard.
 - Out of scope (no claims made): pixel steganography, PRNU, quantization
   fingerprints in lossless mode, visual content, video/audio containers.
   See `SPEC.md` for the full threat model.

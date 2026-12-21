@@ -8,6 +8,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Second adversarial round: segment/chunk floods (262k empty COM) now
+  coalesce and cap at 4096 segments / 4096 tags / 1024 aggregated
+  findings; UI/HTML rendering and JSON export are capped. Progressive
+  JPEG inter-scan APPn/COM, unknown JPEG markers, malformed
+  SOF/DQT/DHT/SOS headers, PNG critical-chunk lengths (IHDR/PLTE/IEND,
+  colour-type-aware tRNS, short fdAT), WebP ANMF sub-chunks and
+  VP8X/ANIM lengths, HEIC nested unknown boxes, duplicate infe/iloc,
+  idat-referenced items, infe content_type/tails, fixed-box tails,
+  grid excess, and size-0 mdat trailing bytes are reported and
+  removed/zeroed/rebuilt canonical. EXIF SubIFDs are walked,
+  implausible counts reported, tag/warning caps enforced, malformed
+  EXIF produces a finding instead of a clean score.
+
 - Carriers that survived Mode A while re-audit reported 0: JFIF APP0
   thumbnails / oversized JFIF, non-canonical Adobe APP14, PNG rendering
   ancillaries at non-spec lengths, unknown PNG critical chunks, HEIC

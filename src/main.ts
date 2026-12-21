@@ -24,16 +24,25 @@ let generation = 0;
 
 const esc = escHtml;
 
+// Render caps: findings/segments are already aggregated at parse time,
+// but a hostile file must still not freeze the tab with DOM rows.
+const MAX_RENDER_FINDINGS = 200;
+const MAX_RENDER_SEGMENTS = 512;
+const MAX_RENDER_WARNINGS = 20;
 function renderReport(title: string, r: AuditReport): string {
-  const bar = r.structural_segments.map((s) =>
+  const bar = r.structural_segments.slice(0, MAX_RENDER_SEGMENTS).map((s) =>
     `<div class="${s.classification}" style="flex:${Math.max(s.length, 1)}" title="${esc(s.kind)} @${s.offset} ${s.length}B"></div>`).join('');
-  const rows = r.findings.map((f) =>
+  const rows = r.findings.slice(0, MAX_RENDER_FINDINGS).map((f) =>
     `<tr><td>${f.ruleId}</td><td class="sev-${f.severity}">${f.severity}</td><td>${f.offset}</td><td>${esc(f.key)}</td><td>${esc(f.preview)}</td></tr>`).join('');
+  const moreFindings = r.findings.length > MAX_RENDER_FINDINGS
+    ? `<tr><td colspan="5">…and ${r.findings.length - MAX_RENDER_FINDINGS} more findings (see JSON export)</td></tr>` : '';
+  const moreWarnings = r.warnings.length > MAX_RENDER_WARNINGS
+    ? `<p class="warn">…and ${r.warnings.length - MAX_RENDER_WARNINGS} more warnings</p>` : '';
   return `<h2>${esc(title)}</h2>
     <p>${r.format} · ${r.byte_size} bytes · residual score <b>${r.residual_score}/100</b><br/>sha256 ${r.sha256_input}</p>
     <div class="bar">${bar}</div>
-    ${r.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join('')}
-    <table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Key</th><th>Preview</th></tr>${rows || '<tr><td colspan="5">No findings</td></tr>'}</table>`;
+    ${r.warnings.slice(0, MAX_RENDER_WARNINGS).map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join('')}${moreWarnings}
+    <table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Key</th><th>Preview</th></tr>${rows || '<tr><td colspan="5">No findings</td></tr>'}${moreFindings}</table>`;
 }
 
 function clearState(): void {
@@ -139,7 +148,11 @@ $('sanitize').addEventListener('click', async () => {
     if (gen !== generation) return; // newer drop superseded this batch
     batchResult = result;
     const s = batchResult.summary;
-    receipt = { summary: s, items: batchResult.items.map(({ output: _o, ...rest }) => rest) };
+    receipt = { summary: s, items: batchResult.items.map(({ output: _o, report, verify: v, ...rest }) => ({
+        ...rest,
+        report: report ? { ...report, structural_segments: undefined, tags: undefined } : report,
+        verify: v ? { ...v, output_report: undefined } : v,
+      })) };
     el0.innerHTML = `<h2>Batch — ${s.total} files</h2>
       <p>${s.succeeded} ok · ${s.failed} failed · ${s.totalBytesIn} → ${s.totalBytesOut} bytes ·
       HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles}</p>`
@@ -220,7 +233,26 @@ $('export-img').addEventListener('click', () => {
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });
 $('export-json').addEventListener('click', () => {
-  if (receipt) download(JSON.stringify(receipt, null, 2), 'metaxray-receipt.json', 'application/json');
+  if (!receipt) return;
+  // Findings/tags/segments are capped at parse time, but never let a
+  // receipt stringify into a tab-freezing blob: past the cap, export a
+  // summary stub instead of throwing RangeError on a hostile file.
+  const MAX_JSON_CHARS = 10_000_000;
+  let json: string;
+  try {
+    json = JSON.stringify(receipt, null, 2);
+  } catch {
+    json = JSON.stringify({ error: 'receipt too large to serialize' });
+  }
+  if (json.length > MAX_JSON_CHARS) {
+    json = JSON.stringify({
+      error: 'receipt exceeds export cap; summary only',
+      byte_size: before?.byte_size, format: before?.format,
+      residual_score: before?.residual_score,
+      findings: before?.findings.slice(0, 200),
+    }, null, 2);
+  }
+  download(json, 'metaxray-receipt.json', 'application/json');
 });
 $('export-html').addEventListener('click', () => {
   if (batchResult) download(renderBatchHtmlReport(batchResult), 'metaxray-batch-report.html', 'text/html');

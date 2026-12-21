@@ -1,5 +1,5 @@
 import type { Tag } from '../types.js';
-import { LATIN1 } from '../types.js';
+import { LATIN1, MAX_TAGS, capWarnings } from '../types.js';
 
 // Safe bounded TIFF/EXIF parser. Guards: depth<=4, tags<=4096, visited offsets,
 // every read bounds-checked against the buffer. Never throws on hostile input.
@@ -41,6 +41,8 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
   if (u16(2) !== 42) return { tags, warnings: ['EXIF: bad TIFF magic'], hasThumbnail };
 
   const visited = new Set<number>();
+  let truncated = false;
+  const warn = (w: string): void => { if (warnings.length < 256) warnings.push(w); };
   const readValue = (type: number, count: number, fieldOff: number): string => {
     const size = (TYPE_SIZE[type] || 1) * count;
     const off = size <= 4 ? fieldOff : u32(fieldOff);
@@ -70,23 +72,47 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
   };
 
   const walk = (ifdOff: number, depth: number, gps: boolean, label: string): void => {
-    if (depth > 4 || tags.length > 4096) { warnings.push('EXIF: depth/tag limit hit'); return; }
-    if (ifdOff <= 0 || ifdOff + 2 > buf.byteLength) { warnings.push(`EXIF: IFD offset ${ifdOff} out of bounds`); return; }
-    if (visited.has(ifdOff)) { warnings.push('EXIF: cyclic IFD pointer ignored'); return; }
+    if (truncated) return;
+    if (depth > 4) { warn('EXIF: depth limit hit'); return; }
+    if (tags.length >= MAX_TAGS || visited.size >= MAX_TAGS) {
+      truncated = true; warn(`EXIF: tag limit ${MAX_TAGS} hit; remaining tags aggregated`); return;
+    }
+    if (ifdOff <= 0 || ifdOff + 2 > buf.byteLength) { warn(`EXIF: IFD offset ${ifdOff} out of bounds`); return; }
+    if (visited.has(ifdOff)) { warn('EXIF: cyclic IFD pointer ignored'); return; }
     visited.add(ifdOff);
     const count = u16(ifdOff);
-    if (count > 4096) { warnings.push('EXIF: implausible tag count'); return; }
+    if (count > 4096) { warn('EXIF: implausible tag count'); return; }
     for (let i = 0; i < count; i++) {
+      if (tags.length >= MAX_TAGS) {
+        truncated = true; warn(`EXIF: tag limit ${MAX_TAGS} hit; remaining tags aggregated`); return;
+      }
       const e = ifdOff + 2 + i * 12;
-      if (e + 12 > buf.byteLength) { warnings.push('EXIF: truncated IFD entry'); return; }
+      if (e + 12 > buf.byteLength) { warn('EXIF: truncated IFD entry'); return; }
       const tagId = u16(e); const type = u16(e + 2); const cnt = u32(e + 4);
-      if (cnt > 1_000_000) continue;
       const name = gps ? (GPS_NAMES[tagId] ?? `GPS${tagId}`) : (TAG_NAMES[tagId] ?? `${label}0x${tagId.toString(16)}`);
-      const value = readValue(type, cnt, e + 8);
+      // An implausible count used to skip the tag entirely: the carrier
+      // vanished from the audit. Report it instead of reading it.
+      const value = cnt > 1_000_000
+        ? `<implausible count ${cnt}; value not read>`
+        : readValue(type, cnt, e + 8);
       tags.push({ key: name, value, offset: baseOffset + e, length: 12 });
       if (name === 'ThumbnailOffset' || name === 'ThumbnailLength') hasThumbnail = true;
-      if (!gps && (tagId === 0x8769 || tagId === 0xa005)) walk(u32(e + 8), depth + 1, false, 'Exif');
-      if (!gps && tagId === 0x8825) walk(u32(e + 8), depth + 1, true, 'GPS');
+      if (gps || cnt > 1_000_000) continue;
+      if (tagId === 0x8769 || tagId === 0xa005) walk(u32(e + 8), depth + 1, false, 'Exif');
+      else if (tagId === 0x8825) walk(u32(e + 8), depth + 1, true, 'GPS');
+      else if (tagId === 0x014a) {
+        // SubIFDs: array of LONG offsets to child IFDs. They can hold
+        // serials/GPS pointers of their own; not walking them was a
+        // complete blind spot (the pointer tag itself is benign).
+        const size = (TYPE_SIZE[type] || 1) * cnt;
+        const arrOff = size <= 4 ? e + 8 : u32(e + 8);
+        const n = Math.min(cnt, 16);
+        if (cnt > 16) warn(`EXIF: SubIFDs count ${cnt} capped at 16`);
+        for (let k = 0; k < n; k++) {
+          const child = type === 3 ? u16(arrOff + k * 2) : u32(arrOff + k * 4);
+          if (child !== 0) walk(child, depth + 1, false, 'SubIFD');
+        }
+      }
     }
     const next = u32(ifdOff + 2 + count * 12);
     if (next !== 0) walk(next, depth + 1, gps, 'IFD1');
@@ -100,10 +126,10 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
     if (p.length === 3 && p.every(Number.isFinite)) {
       let dec = p[0]! + p[1]! / 60 + p[2]! / 3600;
       if (r && (r.value === 'S' || r.value === 'W')) dec = -dec;
-      tags.push({ key: out, value: dec.toFixed(6), offset: t.offset, length: t.length });
+      if (tags.length < MAX_TAGS) tags.push({ key: out, value: dec.toFixed(6), offset: t.offset, length: t.length });
     }
   };
   dms('GPSLatitude', 'GPSLatitudeRef', 'GPSLatitudeDecimal');
   dms('GPSLongitude', 'GPSLongitudeRef', 'GPSLongitudeDecimal');
-  return { tags, warnings, hasThumbnail };
+  return { tags, warnings: capWarnings(warnings), hasThumbnail };
 }

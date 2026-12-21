@@ -3,6 +3,8 @@ import { ok } from '../types.js';
 import { parseMedia } from '../audit/index.js';
 import { VP8X_FLAG } from '../audit/formats/webp.js';
 import { planHeicScrub } from '../audit/formats/isobmff.js';
+import { crc32 } from '../audit/formats/png.js';
+import type { Segment } from '../types.js';
 
 export interface LosslessOptions { keepIcc?: boolean }
 export interface LosslessResult { bytes: Uint8Array; removedSegments: string[]; warnings: string[] }
@@ -17,6 +19,71 @@ const WEBP_MAGIC = new Uint8Array([0x57, 0x45, 0x42, 0x50]); // 'WEBP'
 const concat = (parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
   let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; }
+  return out;
+};
+
+
+// Rebuild a JPEG segment with a truncated (canonical) payload.
+const jpegSegment = (marker: number, payload: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(4 + payload.byteLength);
+  out[0] = 0xff; out[1] = marker;
+  new DataView(out.buffer).setUint16(2, payload.byteLength + 2, false);
+  out.set(payload, 4);
+  return out;
+};
+// Canonical form of a malformed fixed-form JPEG segment, or null when
+// no trustworthy prefix exists (segment is then dropped outright).
+function canonicalJpeg(b: Uint8Array, s: Segment): Uint8Array | null {
+  const marker = b[s.offset + 1]!;
+  const payload = b.subarray(s.offset + 4, s.offset + s.length);
+  if (s.kind === 'SOF' && payload.byteLength >= 6) {
+    const want = 6 + 3 * payload[5]!;
+    if (payload.byteLength >= want) return jpegSegment(marker, payload.subarray(0, want));
+  }
+  if (s.kind === 'SOS' && payload.byteLength >= 1) {
+    const want = 1 + 2 * payload[0]! + 3;
+    if (payload.byteLength >= want) return jpegSegment(marker, payload.subarray(0, want));
+  }
+  if (s.kind === 'FFDB') { // DQT: keep whole tables only
+    let o = 0;
+    while (o < payload.byteLength) {
+      const step = 1 + ((payload[o]! >> 4) === 1 ? 128 : 64);
+      if ((payload[o]! >> 4) > 1 || o + step > payload.byteLength) break;
+      o += step;
+    }
+    if (o > 0) return jpegSegment(marker, payload.subarray(0, o));
+  }
+  if (s.kind === 'FFC4') { // DHT: keep whole tables only
+    let o = 0;
+    while (o + 17 <= payload.byteLength) {
+      let symbols = 0;
+      for (let k = 0; k < 16; k++) symbols += payload[o + 1 + k]!;
+      if (symbols > 256 || o + 17 + symbols > payload.byteLength) break;
+      o += 17 + symbols;
+    }
+    if (o > 0) return jpegSegment(marker, payload.subarray(0, o));
+  }
+  if ((s.kind === 'FFDD' || s.kind === 'FFDC') && payload.byteLength >= 2) {
+    return jpegSegment(marker, payload.subarray(0, 2));
+  }
+  return null;
+}
+// Rebuild a PNG chunk with canonical data + fresh CRC.
+const pngChunk = (type: string, data: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(12 + data.byteLength);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.byteLength, false);
+  for (let k = 0; k < 4; k++) out[4 + k] = type.charCodeAt(k);
+  out.set(data, 8);
+  dv.setUint32(8 + data.byteLength, crc32(out.subarray(4, 8 + data.byteLength)), false);
+  return out;
+};
+const riffChunk = (type: string, data: Uint8Array): Uint8Array => {
+  const pad = data.byteLength % 2;
+  const out = new Uint8Array(8 + data.byteLength + pad);
+  for (let k = 0; k < 4; k++) out[k] = type.charCodeAt(k);
+  new DataView(out.buffer).setUint32(4, data.byteLength, true);
+  out.set(data, 8);
   return out;
 };
 
@@ -41,15 +108,21 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
 
   if (p.format === 'jpeg') {
     for (const s of p.segments) {
-      // APP1..APP15 are metadata carriers. Kept: JFIF APP0 (classification
-      // 'image'; JFXX thumbnail APP0 is 'metadata' and drops), APP14 Adobe
-      // transform flag, and — only with keepIcc — APP2 segments that are
-      // actually ICC_PROFILE (an MP Extension APP2 must not ride along).
+      // Kept: JFIF APP0 / Adobe APP14 in canonical form (classification
+      // 'image'), image/structural segments, and — only with keepIcc —
+      // APP2 segments that are actually ICC_PROFILE. Everything the
+      // parser classified metadata/trailing drops, unknown markers and
+      // inter-scan APPn included. Malformed fixed-form segments are
+      // rebuilt canonical when a trustworthy prefix exists.
       const keepApp2Icc = opts.keepIcc && s.kind === 'APP2'
         && (s.preview ?? '').startsWith('ICC_PROFILE');
-      const drop = s.classification === 'trailing' || s.kind === 'COM'
-        || (s.kind.startsWith('APP') && s.classification === 'metadata' && !keepApp2Icc);
-      if (drop) { removed.push(s.kind); continue; }
+      if (s.classification === 'metadata' && !keepApp2Icc) {
+        const canonical = canonicalJpeg(b, s);
+        if (canonical) keep.push(canonical);
+        removed.push(s.kind);
+        continue;
+      }
+      if (s.classification === 'trailing') { removed.push(s.kind); continue; }
       keep.push(b.subarray(s.offset, s.offset + s.length));
     }
     return ok({ bytes: concat(keep), removedSegments: removed, warnings });
@@ -57,8 +130,19 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   if (p.format === 'png') {
     const dropKinds = opts.keepIcc ? PNG_DROP_KEEP_ICC : PNG_DROP;
     for (const s of p.segments) {
-      // Known metadata kinds plus any unknown ancillary chunk (classified
-      // 'metadata' by the parser); iCCP survives only under keepIcc.
+      // Malformed critical chunks are rebuilt canonical (IHDR first 13,
+      // PLTE first <=768 multiple-of-3, IEND empty) instead of dropped,
+      // so the output stays a structurally valid PNG.
+      if (s.classification === 'metadata'
+          && (s.kind === 'IHDR' || s.kind === 'PLTE' || s.kind === 'IEND')) {
+        const data = b.subarray(s.offset + 8, s.offset + s.length - 4);
+        const canonical = s.kind === 'IHDR' ? data.subarray(0, 13)
+          : s.kind === 'PLTE' ? data.subarray(0, Math.min(768, data.byteLength - (data.byteLength % 3)))
+          : new Uint8Array(0);
+        keep.push(pngChunk(s.kind, canonical));
+        removed.push(s.kind);
+        continue;
+      }
       const drop = s.classification === 'trailing' || dropKinds.has(s.kind)
         || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'iCCP'));
       if (drop) { removed.push(s.kind); continue; }
@@ -81,25 +165,46 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   // webp: rebuild RIFF, clear VP8X flags for dropped chunks, fix RIFF size
   const dropKinds = opts.keepIcc ? WEBP_DROP_KEEP_ICC : WEBP_DROP;
   const chunks: Uint8Array[] = [];
-  for (const s of p.segments) {
+  const segs = p.segments;
+  for (let idx = 0; idx < segs.length; idx++) {
+    const s = segs[idx]!;
     if (s.kind === 'RIFF' || s.classification === 'trailing') { if (s.classification === 'trailing') removed.push(s.kind); continue; }
+    if (s.kind.startsWith('ANMF/')) continue; // handled with the parent frame
+    if (s.kind === 'ANMF') {
+      if (s.classification === 'metadata') { removed.push(s.kind); continue; }
+      // Rebuild the frame: 16-byte header + kept sub-chunks only.
+      const frameHeader = b.subarray(s.offset + 8, s.offset + 8 + 16);
+      const subs: Uint8Array[] = [];
+      for (let k = idx + 1; k < segs.length && segs[k]!.kind.startsWith('ANMF/'); k++) {
+        const sub = segs[k]!;
+        const subKind = sub.kind.slice(5);
+        const dropSub = dropKinds.has(subKind)
+          || (sub.classification === 'metadata' && !(opts.keepIcc && subKind === 'ICCP'));
+        if (dropSub) { removed.push(sub.kind); continue; }
+        subs.push(b.subarray(sub.offset, sub.offset + sub.length));
+      }
+      chunks.push(riffChunk('ANMF', concat([frameHeader, ...subs])));
+      continue;
+    }
+    if (s.kind === 'VP8X' || s.kind === 'ANIM') {
+      // Canonical length only; clear flags for dropped chunk types.
+      const want = s.kind === 'VP8X' ? 10 : 6;
+      const data = new Uint8Array(b.subarray(s.offset + 8, s.offset + 8 + Math.min(want, s.length - 8)));
+      if (s.kind === 'VP8X' && data.byteLength >= 1) {
+        let flags = data[0]!;
+        flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP;
+        if (dropKinds.has('ICCP')) flags &= ~VP8X_FLAG.ICC;
+        data[0] = flags;
+      }
+      if (s.classification === 'metadata') removed.push(s.kind);
+      chunks.push(riffChunk(s.kind === 'VP8X' ? 'VP8X' : 'ANIM', data));
+      continue;
+    }
     if (dropKinds.has(s.kind)
         || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'ICCP'))) {
       removed.push(s.kind); continue;
     }
-    // Only VP8X is mutated (flag bits), so only it needs a copy; every
-    // other chunk stays a view and concat() below copies it exactly once.
-    // (Previously each chunk was copied, then copied again by concat.)
-    if (s.kind === 'VP8X' && s.length > 8) {
-      const chunk = new Uint8Array(b.subarray(s.offset, s.offset + s.length));
-      let flags = chunk[8]!;
-      flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP;
-      if (dropKinds.has('ICCP')) flags &= ~VP8X_FLAG.ICC;
-      chunk[8] = flags;
-      chunks.push(chunk);
-    } else {
-      chunks.push(b.subarray(s.offset, s.offset + s.length));
-    }
+    chunks.push(b.subarray(s.offset, s.offset + s.length));
   }
   const body = concat([WEBP_MAGIC, ...chunks]);
   const header = new Uint8Array(8);

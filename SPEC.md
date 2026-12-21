@@ -18,7 +18,9 @@ and sanitization workbench. TypeScript strict mode, browser runtime
   meta/iinf+iloc items inside mdat, udta, and mvhd timestamps — all walked.
 - **A3 Malformed/adversarial input** — truncated headers, cyclic IFD
   pointers, overflow lengths, decompression bombs. Mitigated by bounded
-  parsing (I3): 50 MiB cap, IFD depth ≤ 4, ≤ 4096 tags, visited-offset set,
+  parsing (I3): 50 MiB cap, ≤ 4096 segments/chunks/boxes per file
+  (consecutive same-kind runs coalesce), ≤ 4096 tags, ≤ 1024 findings
+  (repeats aggregate), IFD depth ≤ 4, visited-offset set,
   bounds-checked reads, structured `Result<T, AuditError>` (no throws, no
   empty catch). Compressed PNG text (`zTXt`) is reported, never inflated
   during audit.

@@ -35,8 +35,9 @@ Residual score = min(100, 35·HIGH + 15·MEDIUM + 5·LOW).
 Out of scope: pixel steganography, sensor PRNU, visual content.</p></footer>
 </body></html>`;
 
+const MAX_HTML_ROWS = 500;
 function segmentBar(r: AuditReport): string {
-  const divs = r.structural_segments.map((s) =>
+  const divs = r.structural_segments.slice(0, MAX_HTML_ROWS).map((s) =>
     `<div class="${s.classification}" style="flex:${Math.max(s.length, 1)}" title="${escHtml(s.label)} @${s.offset} ${s.length}B"></div>`).join('');
   return `<div class="bar">${divs}</div>
 <p class="muted">■ image ■ metadata ■ structural ■ trailing (proportional to bytes; nested HEIC boxes overlap)</p>`;
@@ -44,15 +45,19 @@ function segmentBar(r: AuditReport): string {
 
 function findingsTable(r: AuditReport): string {
   if (r.findings.length === 0) return '<p class="ok">No findings.</p>';
-  const rows = r.findings.map((f) =>
+  const rows = r.findings.slice(0, MAX_HTML_ROWS).map((f) =>
     `<tr><td>${f.ruleId}</td><td class="sev-${f.severity}">${f.severity}</td><td>${f.offset}</td><td>${f.length}</td><td>${escHtml(f.key)}</td><td>${escHtml(f.preview)}</td><td>${escHtml(f.remediation)}</td></tr>`).join('');
-  return `<table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Len</th><th>Key</th><th>Preview</th><th>Remediation</th></tr>${rows}</table>`;
+  const more = r.findings.length > MAX_HTML_ROWS
+    ? `<tr><td colspan="7">…and ${r.findings.length - MAX_HTML_ROWS} more findings aggregated in JSON export</td></tr>` : '';
+  return `<table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Len</th><th>Key</th><th>Preview</th><th>Remediation</th></tr>${rows}${more}</table>`;
 }
 
 function segmentsTable(r: AuditReport): string {
-  const rows = r.structural_segments.map((s) =>
+  const rows = r.structural_segments.slice(0, MAX_HTML_ROWS).map((s) =>
     `<tr><td>${s.offset}</td><td>${s.length}</td><td>${escHtml(s.kind)}</td><td>${escHtml(s.label)}</td><td>${s.classification}</td><td>${escHtml(s.preview ?? '')}</td></tr>`).join('');
-  return `<table><tr><th>Offset</th><th>Len</th><th>Kind</th><th>Label</th><th>Class</th><th>Preview</th></tr>${rows}</table>`;
+  const more = r.structural_segments.length > MAX_HTML_ROWS
+    ? `<tr><td colspan="6">…and ${r.structural_segments.length - MAX_HTML_ROWS} more segments</td></tr>` : '';
+  return `<table><tr><th>Offset</th><th>Len</th><th>Kind</th><th>Label</th><th>Class</th><th>Preview</th></tr>${rows}${more}</table>`;
 }
 
 export interface HtmlReportOptions {
@@ -70,7 +75,7 @@ export function renderHtmlReport(report: AuditReport, opts: HtmlReportOptions = 
 sha256 <code>${report.sha256_input}</code></p>
 <p>Residual score <span class="score">${report.residual_score}/100</span></p>
 ${segmentBar(report)}
-${report.warnings.map((w) => `<p class="warn">⚠ ${escHtml(w)}</p>`).join('')}
+${report.warnings.slice(0, 50).map((w) => `<p class="warn">⚠ ${escHtml(w)}</p>`).join('')}
 <h2>Findings (${report.findings.length})</h2>${findingsTable(report)}
 <h2>Structural segments (${report.structural_segments.length})</h2>${segmentsTable(report)}`;
   if (opts.verify) {

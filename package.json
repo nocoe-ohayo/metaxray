@@ -52,7 +52,6 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:e2e": "playwright test tests/e2e",
-    "bench": "tsx benchmarks/run_bench.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "single": "npm run build && node scripts/make-single-file.mjs",
     "demo": "npm run build && npx vite preview --open \"/?demo=1\"",

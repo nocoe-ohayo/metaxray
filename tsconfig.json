@@ -27,7 +27,6 @@
   "include": [
     "src",
     "tests",
-    "benchmarks",
     "vite.config.ts",
     "playwright.config.ts"
   ]

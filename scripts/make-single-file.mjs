@@ -28,4 +28,4 @@ html = html
 
 const out = join(dist, 'metaxray.html');
 writeFileSync(out, html);
-console.log(`wrote ${out} (${html.length} bytes, self-contained)`);
+console.log(`wrote ${out} (${Buffer.byteLength(html, 'utf8')} bytes, self-contained)`);

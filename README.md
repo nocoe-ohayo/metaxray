@@ -16,7 +16,7 @@ carries, strips it, and proves it's gone — without uploading a single byte.**
 No install, no file needed: the demo link loads a synthetic photo with
 fake GPS/serial/XMP and runs the full audit → scrub → re-audit loop.
 Or grab the **single-file build** (`npm run single` → `dist/metaxray.html`,
-~52 KB) and double-click it — works offline. (Its CSP is slightly weaker
+~71 KiB uncompressed, ~25 KiB gzipped) and double-click it — works offline. (Its CSP is slightly weaker
 than the hosted build: inlining the script requires
 `script-src 'unsafe-inline'`; `connect-src 'none'` is unchanged, so the
 zero-upload guarantee is the same.)
@@ -123,7 +123,7 @@ npm test           # unit tests (vitest)
 npm run typecheck  # tsc strict
 npm run check      # typecheck + unit + production build
 npm run bench      # synthetic-corpus benchmark
-npm run single     # one self-contained dist/metaxray.html (~52 KB)
+npm run single     # one self-contained dist/metaxray.html (~71 KiB uncompressed)
 npm run demo       # build + open the ?demo=1 auto-run sample
 npx playwright install --only-shell chromium   # one-time, for e2e
 npm run test:e2e   # zero-exfiltration e2e against the production build

@@ -29,8 +29,8 @@ asserts zero outbound requests):
   instead of deleting boxes.
 
 The demo link loads a synthetic sample with fake GPS and runs the whole
-loop, no file needed. There's also a 52 KB single-file build for
-offline use.
+loop, no file needed. There's also a ~71 KiB single-file build (uncompressed;
+~25 KiB gzipped) for offline use.
 
 Honest non-goals (in SPEC.md): pixel steganography, PRNU, quantization
 fingerprints in lossless mode. If you find metadata that survives

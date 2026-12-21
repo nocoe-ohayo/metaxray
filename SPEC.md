@@ -12,10 +12,11 @@ and sanitization workbench. TypeScript strict mode, browser runtime
   network-interception test asserting zero outbound requests (I1).
 - **A2 Incomplete platform stripper** — removes primary EXIF but leaves XMP,
   PNG text chunks, WebP EXIF/XMP chunks, thumbnails, MakerNotes. Mitigated
-  by offset-aware structural scanners for JPEG/PNG/WebP that enumerate
-  container segments/chunks/boxes (not scan-data or item-payload
-  interiors), not just EXIF. HEIC/HEIF metadata hides in
-  meta/iinf+iloc items inside mdat, udta, and mvhd timestamps — all walked.
+  by offset-aware structural scanners for JPEG/PNG/WebP/GIF/TIFF that
+  enumerate container segments/chunks/boxes/blocks/IFD entries (not
+  scan-data or item-payload interiors), not just EXIF. HEIC/HEIF
+  metadata hides in meta/iinf+iloc items inside mdat, udta, and mvhd
+  timestamps — all walked.
 - **A3 Malformed/adversarial input** — truncated headers, cyclic IFD
   pointers, overflow lengths, decompression bombs. Mitigated by bounded
   parsing (I3): 50 MiB cap, ≤ 4096 segments/chunks/boxes per file
@@ -37,7 +38,7 @@ and sanitization workbench. TypeScript strict mode, browser runtime
   browser. CSP in `index.html`; e2e test `tests/e2e/zero-exfil.spec.ts`.
 - **I2 Deterministic re-audit closure**: `verify()` re-audits sanitized
   bytes with the exact same parser; Mode A reports anything it could not
-  remove; tests assert zero HIGH findings after scrubbing all four formats.
+  remove; tests assert zero HIGH findings after scrubbing all seven formats.
   Known blind spot: same-engine closure cannot catch a carrier the parser
   does not recognize (missed in both passes); mitigated by reporting and
   removing unknown carriers, and users are told to cross-check with
@@ -48,7 +49,10 @@ and sanitization workbench. TypeScript strict mode, browser runtime
 
 1. **Eliminable container metadata** — EXIF IFDs, GPS, MakerNotes, XMP,
    IPTC, JPEG APPn/COM, PNG tEXt/iTXt/zTXt/eXIf/tIME, WebP EXIF/XMP chunks,
-   embedded thumbnails, trailing bytes after EOI/IEND/RIFF, HEIF Exif/XMP
+   GIF comment/plain-text/application extensions (incl. XMP Data and
+   ICCRGBG1), TIFF metadata tags/XMLPacket/IPTC/Photoshop IRB/Exif+GPS
+   sub-IFDs/thumbnail pages/SubIFDs/unknown tags, embedded thumbnails,
+   trailing bytes after EOI/IEND/RIFF/GIF trailer, HEIF Exif/XMP
    items, udta ©xyz/©day, uuid boxes, mvhd/tkhd/mdhd timestamps.
 2. **Policy-dependent** — ICC profiles (dropping may shift colors; opt-in
    keep), Orientation (Mode A warns; Mode B bakes rotation into pixels),
@@ -116,7 +120,12 @@ between known structures, nothing more.
   chunks (PNG IHDR/PLTE/rendering ancillaries, WebP VP8X/ANIM/image
   chunks) keep only the first copy; nonzero WebP pad bytes and VP8X
   reserved bytes/flag bits are zeroed; JPEG DAC/DHP/EXP must tile their
-  fixed forms exactly or are rebuilt canonical.
+  fixed forms exactly or are rebuilt canonical. GIF keeps header/colour
+  tables, canonical graphic-control and NETSCAPE/ANIMEXTS loop blocks and
+  image blocks; every other extension drops. TIFF is rebuilt from
+  rendering tags only (strip/tile payloads copied byte-for-byte, offsets
+  recomputed, BigTIFF rewritten as classic); unlocatable strip/tile
+  extents are a structured scrub error, never a guess.
 - **Batch**: `processBatch()` audits/scrubs/verifies many files with bounded
   concurrency; per-file structured errors, order preserved, summary counts.
 - **CLI**: `npx metaxray` (`src/cli/`, plain tsc emit, zero runtime
@@ -150,8 +159,11 @@ between known structures, nothing more.
   payload after ftyp+mdat is reported as trailing bytes (a truncated final
   box looks identical; both are flagged).
 - HEIC/AVIF Mode B depends on browser decode support (output is JPEG);
-  Mode A always works and preserves the format.
+  Mode A always works and preserves the format. Same for TIFF (most
+  browsers cannot decode it; animated GIF flattens to the first frame).
 - Mode A cannot fix orientation; it warns instead of silently rotating.
+  (TIFF orientation is a rendering tag in the page IFD and is kept,
+  like HEIC irot.)
 - Unknown carriers are guilty until proven innocent: unknown PNG
   ancillary/critical chunks, spec-length-violating rendering ancillaries,
   unknown WebP chunks, unknown/oversized JPEG APPn segments (incl. JFIF
@@ -165,7 +177,11 @@ between known structures, nothing more.
   flag bytes. Rendering data at spec length (tRNS/gAMA/cHRM/sRGB/APNG,
   canonical JFIF/APP14, HEIC nclx/nclc colr, irot) is retained; for
   duplicates the first copy is the one retained, and a second IHDR
-  never rewrites the colour type or dimensions.
+  never rewrites the colour type or dimensions. Same rule for GIF
+  extensions (only canonical GCE/loop blocks are rendering) and TIFF
+  tags (unknown tags, SubIFDs and reduced-resolution pages drop; that
+  can break exotic codec-private tags or a mask SubIFD, and the scrub
+  says so).
 - HEIF items referenced outside the file (`iloc` data_reference_index != 0
   or construction_method != 0) are reported as warnings and never parsed
   — their extents are not file offsets. Bytes sitting unreferenced in

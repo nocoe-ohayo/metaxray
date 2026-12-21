@@ -26,6 +26,8 @@
     "client-side",
     "forensics",
     "avif",
+    "gif",
+    "tiff",
     "c2pa",
     "content-credentials",
     "ai-metadata",

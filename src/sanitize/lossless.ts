@@ -6,6 +6,7 @@ import { structuralDamage } from '../verify/verify.js';
 import { VP8X_FLAG, VP8X_RESERVED_FLAG_MASK } from '../audit/formats/webp.js';
 import { planIsobmffScrub } from '../audit/formats/isobmff.js';
 import { crc32 } from '../audit/formats/png.js';
+import { rebuildTiff } from '../audit/formats/tiff.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -138,7 +139,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   }
   const damage = structuralDamage(again.value);
   const noImage = damage.some((d) =>
-    /no scan data|no IDAT|no image chunk|no mdat payload|no SOF/.test(d));
+    /no scan data|no IDAT|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -154,7 +155,7 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
   const p = parsed.value;
   const warnings: string[] = [];
   const orient = p.tags.find((t) => t.key === 'Orientation');
-  if (orient && orient.value !== '1') {
+  if (orient && orient.value !== '1' && p.format !== 'tiff') {
     warnings.push(`Orientation=${orient.value} will be stripped; image may appear rotated. Use Mode B (transcode) to bake rotation into pixels.`);
   }
   const rotation = p.tags.find((t) => t.key === 'Rotation');
@@ -287,6 +288,51 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     }
     return ok({ bytes: out, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'tiff') {
+    // Rebuilt from rendering tags only; offsets recomputed, so
+    // metadata values and unaccounted gaps have nowhere to hide.
+    const rebuilt = rebuildTiff(b, opts.keepIcc ?? false);
+    if (!rebuilt.ok) return rebuilt;
+    return ok({ bytes: rebuilt.value.bytes,
+      removedSegments: rebuilt.value.removed,
+      warnings: [...warnings, ...rebuilt.value.warnings] });
+  }
+  if (p.format === 'gif') {
+    // Keep header/colour tables, graphic control (canonical form),
+    // loop extension, image blocks and trailer. Comment/plain-text/
+    // application/unknown extensions drop; ICC only with keepIcc and
+    // a structurally valid profile.
+    for (const s of p.segments) {
+      if (s.kind === 'HEADER' || s.kind === 'GCT' || s.kind === 'IMAGE'
+          || s.kind === 'NETSCAPE' || s.kind === 'TRAILER') {
+        keep.push(b.subarray(s.offset, s.offset + s.length));
+        continue;
+      }
+      if (s.kind === 'GCE') {
+        // Canonical 8-byte form; extra sub-blocks (a stash) are cut.
+        if (s.length >= 8 && b[s.offset + 2] === 4) {
+          keep.push(concat([b.subarray(s.offset, s.offset + 7),
+            new Uint8Array([0])]));
+          if (s.classification === 'metadata') removed.push('GCE-extra');
+        } else {
+          removed.push(s.kind);
+        }
+        continue;
+      }
+      if (s.kind === 'ICC' && opts.keepIcc && s.icc) {
+        keep.push(b.subarray(s.offset, s.offset + s.length));
+        continue;
+      }
+      removed.push(s.kind);
+    }
+    if (!p.segments.some((x) => x.kind === 'TRAILER')) {
+      keep.push(new Uint8Array([0x3b]));
+      warnings.push('Input had no GIF trailer (truncated?); scrub appended it.');
+      removed.push('TRAILER-appended');
+    }
+    if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
+    return ok({ bytes: concat(keep), removedSegments: removed, warnings });
   }
   // webp: rebuild RIFF, clear VP8X flags for dropped chunks, fix RIFF size
   const dropKinds = opts.keepIcc ? WEBP_DROP_KEEP_ICC : WEBP_DROP;

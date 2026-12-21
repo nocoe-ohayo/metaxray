@@ -216,7 +216,7 @@ describe('review fixes: exif types', () => {
     const byKey = new Map(r.tags.map((t) => [t.key, t.value]));
     expect(byKey.get('ImageWidth')).toBe('-2');
     expect(byKey.get('ImageLength')).toBe('-70000');
-    expect(Number(byKey.get('IFD00x11a'))).toBeCloseTo(-0.5);
+    expect(Number(byKey.get('XResolution'))).toBeCloseTo(-0.5); // 0x011a has a name now
   });
 });
 

@@ -7,8 +7,8 @@ import { xmpTags } from './xmp.js';
 // Indexed by TIFF type id (1..10); 0 = unknown, treated as 1 byte below.
 // 1 BYTE, 2 ASCII, 3 SHORT, 4 LONG, 5 RATIONAL, 6 SBYTE, 7 UNDEFINED,
 // 8 SSHORT, 9 SLONG, 10 SRATIONAL, 11 FLOAT, 12 DOUBLE.
-const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-const TAG_NAMES: Record<number, string> = {
+export const TIFF_TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+export const TAG_NAMES: Record<number, string> = {
   0x010e: 'ImageDescription', 0x010f: 'Make', 0x0110: 'Model', 0x0112: 'Orientation',
   0x0131: 'Software', 0x9286: 'UserComment',
   0x0132: 'ModifyDate', 0x013b: 'Artist', 0x8298: 'Copyright', 0x8769: 'ExifIFD',
@@ -22,8 +22,24 @@ const TAG_NAMES: Record<number, string> = {
   0x02bc: 'XMLPacket', 0x83bb: 'IPTC', 0x8649: 'PhotoshopIRB',
   0x9c9b: 'XPTitle', 0x9c9c: 'XPComment', 0x9c9d: 'XPAuthor',
   0x9c9e: 'XPKeywords', 0x9c9f: 'XPSubject', 0x014a: 'SubIFDs',
+  // TIFF structural / rendering tags (standalone .tif files share this
+  // table; in JPEG EXIF these mostly show up in the thumbnail IFD).
+  0x00fe: 'NewSubfileType', 0x00ff: 'SubfileType', 0x0102: 'BitsPerSample',
+  0x0103: 'Compression', 0x0106: 'PhotometricInterpretation',
+  0x010a: 'FillOrder', 0x010d: 'DocumentName', 0x0111: 'StripOffsets',
+  0x0115: 'SamplesPerPixel', 0x0116: 'RowsPerStrip',
+  0x0117: 'StripByteCounts', 0x011a: 'XResolution', 0x011b: 'YResolution',
+  0x011c: 'PlanarConfiguration', 0x011d: 'PageName',
+  0x0128: 'ResolutionUnit', 0x0129: 'PageNumber',
+  0x012d: 'TransferFunction', 0x013c: 'HostComputer', 0x013d: 'Predictor',
+  0x0140: 'ColorMap', 0x0142: 'TileWidth', 0x0143: 'TileLength',
+  0x0144: 'TileOffsets', 0x0145: 'TileByteCounts', 0x0152: 'ExtraSamples',
+  0x0153: 'SampleFormat', 0x015b: 'JPEGTables',
+  0x0211: 'YCbCrCoefficients', 0x0212: 'YCbCrSubSampling',
+  0x0213: 'YCbCrPositioning', 0x0214: 'ReferenceBlackWhite',
+  0x8773: 'ICCProfile',
 };
-const GPS_NAMES: Record<number, string> = {
+export const GPS_NAMES: Record<number, string> = {
   0: 'GPSVersionID', 1: 'GPSLatitudeRef', 2: 'GPSLatitude', 3: 'GPSLongitudeRef',
   4: 'GPSLongitude', 5: 'GPSAltitudeRef', 6: 'GPSAltitude', 7: 'GPSTimeStamp',
   8: 'GPSSatellites', 9: 'GPSStatus', 10: 'GPSMeasureMode', 11: 'GPSDOP',
@@ -55,7 +71,7 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
   let truncated = false;
   const warn = (w: string): void => { if (warnings.length < 256) warnings.push(w); };
   const readValue = (type: number, count: number, fieldOff: number): string => {
-    const size = (TYPE_SIZE[type] || 1) * count;
+    const size = (TIFF_TYPE_SIZE[type] || 1) * count;
     const off = size <= 4 ? fieldOff : u32(fieldOff);
     if (off < 0 || off + size > buf.byteLength) return '<out-of-bounds>';
     if (type === 2) {
@@ -110,7 +126,7 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
       if (tagId === 0x02bc && cnt <= 1_000_000) {
         // XMLPacket is an XMP packet riding inside EXIF: its GPS/owner
         // fields get the same extraction as a standalone XMP carrier.
-        const size = (TYPE_SIZE[type] || 1) * cnt;
+        const size = (TIFF_TYPE_SIZE[type] || 1) * cnt;
         const off = size <= 4 ? e + 8 : u32(e + 8);
         if (off + size <= buf.byteLength) {
           for (const t of xmpTags(buf.subarray(off, off + size), baseOffset + off, size)) {
@@ -126,7 +142,7 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
         // SubIFDs: array of LONG offsets to child IFDs. They can hold
         // serials/GPS pointers of their own; not walking them was a
         // complete blind spot (the pointer tag itself is benign).
-        const size = (TYPE_SIZE[type] || 1) * cnt;
+        const size = (TIFF_TYPE_SIZE[type] || 1) * cnt;
         const arrOff = size <= 4 ? e + 8 : u32(e + 8);
         const n = Math.min(cnt, 16);
         if (cnt > 16) warn(`EXIF: SubIFDs count ${cnt} capped at 16`);

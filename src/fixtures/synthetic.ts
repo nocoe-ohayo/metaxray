@@ -306,3 +306,269 @@ export function syntheticJpegC2pa(): Uint8Array {
     new Uint8Array([0xff, 0xd9]),
   ]);
 }
+
+// ---- GIF -------------------------------------------------------------------
+
+/** Split a payload into GIF sub-blocks (<=255 bytes each) + terminator. */
+export function gifSubBlocks(data: Uint8Array): Uint8Array {
+  const parts: Uint8Array[] = [];
+  for (let o = 0; o < data.byteLength; o += 255) {
+    const chunk = data.subarray(o, o + 255);
+    parts.push(new Uint8Array([chunk.byteLength]), chunk);
+  }
+  parts.push(new Uint8Array([0]));
+  return concat(parts);
+}
+export const gifExtension = (label: number, payload: Uint8Array): Uint8Array =>
+  concat([new Uint8Array([0x21, label]), gifSubBlocks(payload)]);
+export const gifAppExtension = (
+  appId: string, auth: string, payload: Uint8Array,
+): Uint8Array => concat([
+  new Uint8Array([0x21, 0xff, 11]), enc(appId.padEnd(8, ' ').slice(0, 8)),
+  enc(auth.padEnd(3, ' ').slice(0, 3)), gifSubBlocks(payload),
+]);
+
+/**
+ * 1x1 GIF89a carrying the usual hiding spots: a comment, XMP with fake
+ * GPS in an application extension, a valid ICC profile, an unknown
+ * application extension, a NETSCAPE loop block (rendering, kept) and
+ * trailing junk after the trailer.
+ */
+export function syntheticGif(): Uint8Array {
+  const header = concat([
+    enc('GIF89a'),
+    new Uint8Array([1, 0, 1, 0, 0x80, 0, 0]), // 1x1, GCT flag, 2 colours
+    new Uint8Array([0, 0, 0, 255, 255, 255]), // global colour table
+  ]);
+  const xmp = enc('<x:xmpmeta><rdf:Description '
+    + 'exif:GPSLatitude="37,46.500N" exif:GPSLongitude="122,25.167W" '
+    + 'xmp:CreatorTool="FakeEditor"/></x:xmpmeta>');
+  return concat([
+    header,
+    gifAppExtension('NETSCAPE', '2.0', new Uint8Array([1, 0, 0])),
+    gifExtension(0xfe, enc('taken at the fake place, do not share')),
+    gifAppExtension('XMP Data', 'XMP', xmp),
+    gifAppExtension('ICCRGBG1', '012', buildIccProfile()),
+    gifAppExtension('FAKEAPP!', '1.0', enc('secret stash')),
+    // graphic control: disposal/delay/transparency, canonical form
+    new Uint8Array([0x21, 0xf9, 4, 0x01, 10, 0, 0, 0]),
+    // image descriptor 1x1 + LZW min code 2 + one sub-block
+    new Uint8Array([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0]),
+    new Uint8Array([0x3b]),
+    enc('TAIL'),
+  ]);
+}
+
+// ---- TIFF ------------------------------------------------------------------
+
+export interface TiffFixtureEntry { tag: number; type: number; value: Uint8Array }
+export interface TiffFixturePage {
+  entries: TiffFixtureEntry[];
+  /** Strip payloads; StripOffsets/StripByteCounts are generated. */
+  strips?: Uint8Array[];
+  /** Tile payloads; TileOffsets/TileByteCounts are generated
+   *  (TileWidth/TileLength entries are the caller's job). */
+  tiles?: Uint8Array[];
+  /** Sub-IFDs (Exif/GPS/...): pointer entry is generated. */
+  subIfds?: Array<{ pointerTag: number; entries: TiffFixtureEntry[] }>;
+}
+const FIXTURE_TYPE_SIZE: Record<number, number> = {
+  1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8,
+};
+
+/**
+ * Assemble a classic TIFF from raw entry values, computing every
+ * offset. Exists so tests can build variants (thumbnail pages,
+ * unknown tags, big-endian, junk gaps) without hand-patching offsets.
+ * `prefixJunk` is inserted between header and first IFD: bytes no
+ * structure explains, i.e. an unaccounted stash.
+ */
+export function assembleTiff(
+  pages: TiffFixturePage[],
+  opts: { bigEndian?: boolean; prefixJunk?: Uint8Array } = {},
+): Uint8Array {
+  const le = !opts.bigEndian;
+  const align = (n: number): number => n + (n % 2);
+  interface OutEntry { tag: number; type: number; count: number; value: Uint8Array }
+  const toOut = (e: TiffFixtureEntry): OutEntry => ({
+    tag: e.tag, type: e.type,
+    count: e.value.byteLength / (FIXTURE_TYPE_SIZE[e.type] ?? 1),
+    value: e.value,
+  });
+  const longArray = (nums: number[]): Uint8Array => {
+    const out = new Uint8Array(nums.length * 4);
+    const dv = new DataView(out.buffer);
+    nums.forEach((n, k) => dv.setUint32(k * 4, n, le));
+    return out;
+  };
+
+  // Layout pass: header (+junk), then per page IFD, external values,
+  // sub-IFD blocks, strip blobs. Pointer/offset values are patched
+  // once positions are known, so reserve their entries up front.
+  let cursor = 8 + (opts.prefixJunk?.byteLength ?? 0);
+  const pagePlans = pages.map((page) => {
+    const entries: OutEntry[] = page.entries.map(toOut);
+    const strips = page.strips ?? [];
+    if (strips.length > 0) {
+      entries.push({ tag: 273, type: 4, count: strips.length,
+        value: new Uint8Array(strips.length * 4) });
+      entries.push({ tag: 279, type: 4, count: strips.length,
+        value: longArray(strips.map((s) => s.byteLength)) });
+    }
+    const tiles = page.tiles ?? [];
+    if (tiles.length > 0) {
+      entries.push({ tag: 324, type: 4, count: tiles.length,
+        value: new Uint8Array(tiles.length * 4) });
+      entries.push({ tag: 325, type: 4, count: tiles.length,
+        value: longArray(tiles.map((s) => s.byteLength)) });
+    }
+    for (const sub of page.subIfds ?? []) {
+      entries.push({ tag: sub.pointerTag, type: 4, count: 1,
+        value: new Uint8Array(4) });
+    }
+    entries.sort((a, c) => a.tag - c.tag);
+    const ifdOffset = cursor;
+    cursor += 2 + entries.length * 12 + 4;
+    const valueOffsets = entries.map((e) => {
+      if (e.value.byteLength <= 4) return -1;
+      const at = cursor;
+      cursor = align(cursor + e.value.byteLength);
+      return at;
+    });
+    const subPlans = (page.subIfds ?? []).map((sub) => {
+      const subEntries = sub.entries.map(toOut).sort((a, c) => a.tag - c.tag);
+      const subIfdOffset = cursor;
+      cursor += 2 + subEntries.length * 12 + 4;
+      const subValueOffsets = subEntries.map((e) => {
+        if (e.value.byteLength <= 4) return -1;
+        const at = cursor;
+        cursor = align(cursor + e.value.byteLength);
+        return at;
+      });
+      return { pointerTag: sub.pointerTag, entries: subEntries,
+        ifdOffset: subIfdOffset, valueOffsets: subValueOffsets };
+    });
+    const stripOffsets = strips.map((s) => {
+      const at = cursor;
+      cursor = align(cursor + s.byteLength);
+      return at;
+    });
+    const tileOffsets = tiles.map((s) => {
+      const at = cursor;
+      cursor = align(cursor + s.byteLength);
+      return at;
+    });
+    // Patch generated offset/pointer values now positions are known.
+    for (const e of entries) {
+      if (e.tag === 273) e.value = longArray(stripOffsets);
+      if (e.tag === 324) e.value = longArray(tileOffsets);
+      const sub = subPlans.find((s) => s.pointerTag === e.tag);
+      if (sub) e.value = longArray([sub.ifdOffset]);
+    }
+    return { entries, ifdOffset, valueOffsets, subPlans, strips, stripOffsets, tiles, tileOffsets };
+  });
+
+  const out = new Uint8Array(cursor);
+  const dv = new DataView(out.buffer);
+  out.set(le ? [0x49, 0x49] : [0x4d, 0x4d], 0);
+  dv.setUint16(2, 42, le);
+  dv.setUint32(4, pagePlans[0]?.ifdOffset ?? 0, le);
+  if (opts.prefixJunk) out.set(opts.prefixJunk, 8);
+  const writeIfd = (
+    entries: OutEntry[], ifdOffset: number, valueOffsets: number[], next: number,
+  ): void => {
+    dv.setUint16(ifdOffset, entries.length, le);
+    entries.forEach((e, k) => {
+      const at = ifdOffset + 2 + k * 12;
+      dv.setUint16(at, e.tag, le);
+      dv.setUint16(at + 2, e.type, le);
+      dv.setUint32(at + 4, e.count, le);
+      if (e.value.byteLength <= 4) out.set(e.value, at + 8);
+      else {
+        dv.setUint32(at + 8, valueOffsets[k]!, le);
+        out.set(e.value, valueOffsets[k]!);
+      }
+    });
+    dv.setUint32(ifdOffset + 2 + entries.length * 12, next, le);
+  };
+  pagePlans.forEach((plan, pi) => {
+    const next = pi + 1 < pagePlans.length ? pagePlans[pi + 1]!.ifdOffset : 0;
+    writeIfd(plan.entries, plan.ifdOffset, plan.valueOffsets, next);
+    for (const sub of plan.subPlans) {
+      writeIfd(sub.entries, sub.ifdOffset, sub.valueOffsets, 0);
+    }
+    plan.strips.forEach((s, k) => out.set(s, plan.stripOffsets[k]!));
+    plan.tiles.forEach((s, k) => out.set(s, plan.tileOffsets[k]!));
+  });
+  return out;
+}
+
+const tiffAscii = (s: string): Uint8Array => enc(`${s}\0`);
+const tiffShorts = (nums: number[], le = true): Uint8Array => {
+  const out = new Uint8Array(nums.length * 2);
+  const dv = new DataView(out.buffer);
+  nums.forEach((n, k) => dv.setUint16(k * 2, n, le));
+  return out;
+};
+const tiffLong = (n: number, le = true): Uint8Array => {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, n, le);
+  return out;
+};
+const tiffRationals = (pairs: Array<[number, number]>, le = true): Uint8Array => {
+  const out = new Uint8Array(pairs.length * 8);
+  const dv = new DataView(out.buffer);
+  pairs.forEach(([num, den], k) => {
+    dv.setUint32(k * 8, num, le);
+    dv.setUint32(k * 8 + 4, den, le);
+  });
+  return out;
+};
+
+/**
+ * 2x2 RGB TIFF carrying make/model/software/dates/artist, an ICC
+ * profile, an XMP packet, Exif serial + GPS sub-IFDs (fake coords,
+ * same as the other fixtures) and one unknown tag.
+ */
+export function syntheticTiff(): Uint8Array {
+  const strip = new Uint8Array([
+    255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0,
+  ]); // 2x2 RGB
+  return assembleTiff([{
+    strips: [strip],
+    entries: [
+      { tag: 256, type: 4, value: tiffLong(2) },
+      { tag: 257, type: 4, value: tiffLong(2) },
+      { tag: 258, type: 3, value: tiffShorts([8, 8, 8]) },
+      { tag: 259, type: 3, value: tiffShorts([1]) },
+      { tag: 262, type: 3, value: tiffShorts([2]) },
+      { tag: 271, type: 2, value: tiffAscii('FakeCam') },
+      { tag: 272, type: 2, value: tiffAscii('FakePhone X1') },
+      { tag: 274, type: 3, value: tiffShorts([1]) },
+      { tag: 277, type: 3, value: tiffShorts([3]) },
+      { tag: 278, type: 4, value: tiffLong(2) },
+      { tag: 282, type: 5, value: tiffRationals([[72, 1]]) },
+      { tag: 284, type: 3, value: tiffShorts([1]) },
+      { tag: 296, type: 3, value: tiffShorts([2]) },
+      { tag: 305, type: 2, value: tiffAscii('FakeOS 1.0') },
+      { tag: 306, type: 2, value: tiffAscii('2026:12:21 05:00:00') },
+      { tag: 315, type: 2, value: tiffAscii('Fake Artist') },
+      { tag: 700, type: 1, value: enc('<x:xmpmeta><rdf:Description '
+        + 'xmp:CreatorTool="FakeEditor"/></x:xmpmeta>') },
+      { tag: 34675, type: 7, value: buildIccProfile() },
+      { tag: 65000, type: 2, value: tiffAscii('unknown stash') },
+    ],
+    subIfds: [
+      { pointerTag: 34665, entries: [
+        { tag: 0x9003, type: 2, value: tiffAscii('2026:12:21 05:00:00') },
+        { tag: 0xa431, type: 2, value: tiffAscii('FAKE-SERIAL-123') },
+      ] },
+      { pointerTag: 34853, entries: [
+        { tag: 1, type: 2, value: tiffAscii('N') },
+        { tag: 2, type: 5, value: tiffRationals([[37, 1], [46, 1], [30, 1]]) },
+        { tag: 3, type: 2, value: tiffAscii('W') },
+        { tag: 4, type: 5, value: tiffRationals([[122, 1], [25, 1], [10, 1]]) },
+      ] },
+    ],
+  }]);
+}

@@ -11,7 +11,7 @@ export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const err = (code: AuditError['code'], message: string, offset?: number): Result<never> =>
   offset === undefined ? { ok: false, error: { code, message } } : { ok: false, error: { code, message, offset } };
 
-export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif';
+export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'gif' | 'tiff';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
@@ -190,6 +190,6 @@ export function asciiAt(b: Uint8Array, offset: number, length = 4): string {
  *  download as .avif / image/avif, never .heic. */
 export const formatLabel = (f: Format): string =>
   f === 'jpeg' ? 'JPEG' : f === 'png' ? 'PNG' : f === 'webp' ? 'WebP'
-  : f === 'avif' ? 'AVIF' : 'HEIC';
+  : f === 'avif' ? 'AVIF' : f === 'gif' ? 'GIF' : f === 'tiff' ? 'TIFF' : 'HEIC';
 export const formatMime = (f: Format): string => `image/${f}`;
 export const formatExtension = (f: Format): string => (f === 'jpeg' ? 'jpg' : f);

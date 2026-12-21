@@ -23,11 +23,12 @@ export function structuralDamage(p: ParsedMedia): string[] {
   const kinds = new Set(p.segments.map((s) => s.kind));
   const out: string[] = [];
   const bad = p.warnings.filter((w) =>
-    /no EOI|no IEND|CRC mismatch|overruns|missing pad|RIFF size exceeds/.test(w));
+    /no EOI|no IEND|CRC mismatch|overruns|missing pad|RIFF size exceeds|GIF: no trailer|GIF:.*truncated/.test(w));
   out.push(...bad);
   for (const f of p.findings) {
     if (f.key === 'MissingEOI' || f.key === 'MissingIEND'
         || f.key === 'MissingScanData' || f.key === 'MissingImageData'
+        || f.key === 'MissingTrailer'
         || f.key.startsWith('CrcMismatch')) out.push(f.preview);
   }
   if (p.format === 'jpeg') {
@@ -42,12 +43,19 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('VP8') && !kinds.has('VP8L') && !kinds.has('ANMF')) {
       out.push('WebP: no image chunk');
     }
+  } else if (p.format === 'gif') {
+    if (!kinds.has('IMAGE')) out.push('GIF: no image block');
+    if (!kinds.has('TRAILER')) out.push('GIF: no trailer');
+  } else if (p.format === 'tiff') {
+    if (![...kinds].some((k) => /^IFD\d+$/.test(k))) out.push('TIFF: no page IFD');
+    if (!kinds.has('STRIP') && !kinds.has('TILE')) out.push('TIFF: no strip/tile data');
   } else {
     const mdat = p.segments.find((s) => s.kind === 'mdat');
     if (!mdat || mdat.length <= 8) out.push(`${p.format.toUpperCase()}: no mdat payload`);
     if (!kinds.has('meta') && !kinds.has('moov')) out.push('ISO-BMFF: no meta/moov');
   }
-  if ((p.format === 'jpeg' || p.format === 'png' || p.format === 'webp')
+  if ((p.format === 'jpeg' || p.format === 'png' || p.format === 'webp'
+      || p.format === 'gif' || p.format === 'tiff')
       && (!p.dimensions || p.dimensions.width <= 0 || p.dimensions.height <= 0)) {
     out.push('no valid dimensions');
   }

@@ -1,7 +1,7 @@
 import { audit } from '../src/audit/index.js';
 import { crc32 } from '../src/audit/formats/png.js';
 import { sanitizeLossless } from '../src/sanitize/lossless.js';
-import { syntheticJpeg, syntheticPng, syntheticWebp } from '../src/fixtures/synthetic.js';
+import { syntheticJpeg, syntheticPng, syntheticWebp, syntheticGif, syntheticTiff } from '../src/fixtures/synthetic.js';
 
 // Synthetic-corpus benchmark: audit+scrub latency and size delta per format.
 // Small = raw synthetic sample; *-large = same metadata wrapped around a
@@ -58,6 +58,7 @@ function largeWebp(): Uint8Array {
 
 const corpus: Array<[string, () => Uint8Array]> = [
   ['jpeg', syntheticJpeg], ['png', syntheticPng], ['webp', syntheticWebp],
+  ['gif', syntheticGif], ['tiff', syntheticTiff],
   ['jpeg-large', largeJpeg], ['png-large', largePng], ['webp-large', largeWebp],
 ];
 

@@ -4,6 +4,8 @@ import { parseJpeg } from './formats/jpeg.js';
 import { parsePng } from './formats/png.js';
 import { parseWebp } from './formats/webp.js';
 import { parseIsobmff, isobmffFormat } from './formats/isobmff.js';
+import { parseGif } from './formats/gif.js';
+import { parseTiff } from './formats/tiff.js';
 import { residualScore } from './classifier.js';
 
 export function sniffFormat(b: Uint8Array): Format | null {
@@ -12,6 +14,13 @@ export function sniffFormat(b: Uint8Array): Format | null {
   if (b.byteLength >= 12
       && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 // RIFF
       && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'webp'; // WEBP
+  if (b.byteLength >= 6
+      && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 // GIF
+      && b[3] === 0x38 && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return 'gif';
+  // TIFF / BigTIFF: II*\0, MM\0*, II+\0, MM\0+ (42 classic, 43 big).
+  if (b.byteLength >= 4
+      && ((b[0] === 0x49 && b[1] === 0x49 && (b[2] === 42 || b[2] === 43) && b[3] === 0)
+        || (b[0] === 0x4d && b[1] === 0x4d && b[2] === 0 && (b[3] === 42 || b[3] === 43)))) return 'tiff';
   // HEIC and AVIF share the ISO-BMFF container; the ftyp brands say
   // which codec/format it is (avif/avis -> AVIF, never HEIC).
   return isobmffFormat(b);
@@ -19,8 +28,10 @@ export function sniffFormat(b: Uint8Array): Format | null {
 export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<ParsedMedia> {
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
-  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, or AVIF file (magic bytes)');
-  return f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b) : f === 'webp' ? parseWebp(b) : parseIsobmff(b); // heic | avif
+  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, or TIFF file (magic bytes)');
+  return f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
+    : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
+    : f === 'tiff' ? parseTiff(b) : parseIsobmff(b); // heic | avif
 }
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 export async function sha256Hex(b: Uint8Array): Promise<string> {

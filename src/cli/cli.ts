@@ -53,7 +53,7 @@ export interface CliDeps {
 }
 
 export const HELP = `metaxray ${VERSION} — see what your photo carries, scrub it locally, prove it is gone.
-Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF.
+Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF.
 
 Usage:
   metaxray [scan] <file-or-dir...> [options]
@@ -228,7 +228,7 @@ export interface ListFsLike {
   stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
   realpath?(path: string): Promise<string>;
 }
-const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif)$/i;
+const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif|gif|tiff?)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'dist-cli']);
 export async function collectImageFiles(
   dir: string, fs: ListFsLike,

@@ -14,7 +14,7 @@ the page tries to talk to the network.
 **[try the demo](https://nocoe-ohayo.github.io/metaxray/?demo=1)** —
 no file needed, it loads a fake photo with made-up gps/serial/xmp and
 runs the whole check → scrub → check again loop. or build the
-single-file version (`npm run single`, one html file, ~121 KiB) and
+single-file version (`npm run single`, one html file, ~143 KiB) and
 double-click it offline. its CSP is a bit weaker than the hosted one
 (inlining the script needs `script-src 'unsafe-inline'`) but
 `connect-src 'none'` stays, so still no uploading anything.
@@ -22,13 +22,13 @@ double-click it offline. its CSP is a bit weaker than the hosted one
 ![demo: fake sample scores 100/100, gets scrubbed, re-checks at 0/100](docs/demo.gif)
 
 [![CI](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml)
-159 unit tests right now, plus the no-network e2e. MIT licensed.
+178 unit tests right now, plus the no-network e2e. MIT licensed.
 
 ## what it does
 
-works on jpeg, png, webp, heic and avif (avif gets recognised by its
-ftyp brands and saved back as `.avif`, not mislabelled heic). one file
-or a batch. browser or cli, same engine.
+works on jpeg, png, webp, heic, avif, gif and tiff (avif gets
+recognised by its ftyp brands and saved back as `.avif`, not
+mislabelled heic). one file or a batch. browser or cli, same engine.
 
 it walks the container structure (segments/chunks/boxes, with byte
 offsets), tells you what it found in plain words first — like "don't
@@ -54,6 +54,20 @@ two ways to scrub:
 heic/avif are iso-bmff, so there's a box walker: exif/xmp items via
 meta/iinf+iloc, `©xyz` gps, mvhd timestamps, icc, trailing bytes.
 scrubbing zeroes metadata payloads in place so iloc offsets stay valid.
+
+gif and tiff are the two formats people forget carry metadata too.
+gif comments/plain-text/application extensions get walked block by
+block — including the xmp (`XMP Data`) and icc (`ICCRGBG1`)
+application extensions, gps and all — while the netscape loop block,
+graphic control and image data stay. tiff is basically the exif
+container with the photo still attached, so the walker classifies
+every ifd entry (make/model/dates/artist, xmlpacket, iptc, photoshop
+irb, exif/gps sub-ifds, thumbnail pages and subifds, unknown tags)
+and mode a rebuilds a fresh tiff from the rendering tags only, strip/
+tile payloads copied byte-for-byte, every offset recomputed. bigtiff
+audits the same and scrubs down to classic tiff. gaps no structure
+explains count as unaccounted, same as everywhere else — edited
+tiffs love leaving the old ifd sitting in a gap.
 
 c2pa content credentials and ai generation info (stable diffusion
 parameters, comfyui prompt/workflow, novelai, invokeai) get their own
@@ -112,6 +126,12 @@ stuff i know is not perfect:
   picture, so they're counted wholesale. in theory stuff could hide in
   there, that's what mode b re-encode is for. coverage closes the gaps
   *between* known structures.
+- tiff scrubbing drops unknown tags, subifds and reduced-resolution
+  thumbnail pages. that's the guilty-until-proven-innocent rule, but
+  it can break exotic codec-private tags or a transparency-mask
+  subifd. a tiff whose strip/tile extents can't be located exactly
+  gets a scrub error instead of a guess. mode b for tiff depends on
+  the browser decoding it, which most don't; mode a always works.
 - heic sequences whose sample layout can't be mapped exactly
   (fragmented `moof` etc) get `mdat` counted wholesale with a warning
   instead of risking zeroing actual frames.
@@ -131,7 +151,7 @@ it's a file someone handed you.
 ```sh
 npm install
 npm run dev        # http://127.0.0.1:5173
-npm test           # 159 unit tests (vitest)
+npm test           # 178 unit tests (vitest)
 npm run typecheck
 npm run check      # typecheck + tests + production build
 npm run single     # one self-contained dist/metaxray.html
@@ -165,7 +185,7 @@ anything medium-or-worse survives scrubbing. from a checkout:
 ## how it's put together
 
 ```text
-src/audit/      jpeg/png/webp/heic/avif scanners, exif parser,
+src/audit/      jpeg/png/webp/heic/avif/gif/tiff scanners, exif parser,
                 c2pa/ai provenance scanner, classifier
 src/sanitize/   mode a byte-level scrub, mode b canvas re-encode
 src/verify/     re-audit the output with the same engine

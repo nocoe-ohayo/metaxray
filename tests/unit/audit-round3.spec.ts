@@ -385,8 +385,9 @@ describe('Mode B 尺寸低报绕 40MP', () => {
     expect((await sanitizeTranscode(heic)).ok).toBe(false);
   });
   it('不认识的格式 / 没尺寸，不解码', async () => {
-    const gif = concat([enc('GIF89a'), new Uint8Array(100)]);
-    const r = await sanitizeTranscode(gif);
+    // GIF is a known format now; BMP is not.
+    const bmp = concat([enc('BM'), new Uint8Array(100)]);
+    const r = await sanitizeTranscode(bmp);
     expect(!r.ok && r.error.code).toBe('UNKNOWN_FORMAT');
     const noDims = png(idat());
     expect((await sanitizeTranscode(noDims)).ok).toBe(false);

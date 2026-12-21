@@ -8,6 +8,23 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- GIF and TIFF are first-class formats. GIF: block walker over
+  comment/plain-text/application extensions, including XMP
+  (`XMP Data`, GPS extracted and graded HIGH) and ICC (`ICCRGBG1`,
+  structure-checked for keep-ICC); NETSCAPE/ANIMEXTS loop blocks,
+  graphic control (canonicalised) and image blocks are rendering and
+  stay; missing trailer and unknown block introducers are findings.
+  TIFF (classic and BigTIFF, either byte order): every IFD entry
+  classified, Exif/GPS/Interop/SubIFD trees walked, XMLPacket XMP
+  extracted, thumbnail pages/SubIFDs/unknown tags reported, byte
+  coverage over header/IFDs/tag values/strip+tile data so stale-IFD
+  gaps surface as unaccounted; Mode A rebuilds a classic TIFF from
+  rendering tags only with strip/tile payloads copied byte-for-byte,
+  and refuses when image extents cannot be located faithfully.
+  Wired through UI accept list, CLI directory scan (`.gif`/`.tif`/
+  `.tiff`), Mode B animation warning and benchmarks. 19 new unit
+  tests (178 total), including hostile cyclic/implausible/OOB TIFFs.
+
 - AVIF is a first-class format, no longer mislabelled HEIC: ftyp brand
   classification (`avif`/`avis`/MA1A/MA1B, codec-neutral `mif1` decided
   by compatible brands then `av01`/`hvc1` item type), `.avif` /

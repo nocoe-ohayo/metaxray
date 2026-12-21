@@ -32,3 +32,8 @@ declare const process: {
 declare module 'node:zlib' {
   export function deflateSync(data: Uint8Array): Uint8Array;
 }
+
+// version.spec 读 package.json 用
+declare module 'node:fs' {
+  export function readFileSync(path: URL, encoding: 'utf8'): string;
+}

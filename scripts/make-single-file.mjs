@@ -24,7 +24,9 @@ html = html
     () => css ? `<style>\n${readFileSync(join(dist, 'assets', css), 'utf8')}\n</style>` : '')
   .replace("script-src 'self'", "script-src 'unsafe-inline'")
   // og:image points at the repo; a local file has no use for it.
-  .replace(/<meta property="og:image"[^>]*>\n?/, '');
+  .replace(/<meta property="og:image"[^>]*>\n?/, '')
+  // PWA bits point at sibling files a lone html doesn't have.
+  .replace(/<link rel="(?:manifest|icon|apple-touch-icon)"[^>]*>\n?/g, '');
 
 const out = join(dist, 'metaxray.html');
 writeFileSync(out, html);

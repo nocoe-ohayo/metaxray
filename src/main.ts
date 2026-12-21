@@ -316,3 +316,10 @@ if (new URLSearchParams(location.search).has('demo')) {
     ($('sanitize') as HTMLButtonElement).click();
   });
 }
+
+// PWA: cache the app shell so it opens offline after the first visit.
+// Only on http(s) — the single-file build (file://) is already offline
+// and has no sw.js next to it. Registration failure is not fatal.
+if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => { /* still works online */ });
+}

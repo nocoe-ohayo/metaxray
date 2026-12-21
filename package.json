@@ -1,6 +1,6 @@
 {
   "name": "metaxray",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "check what your photos leak (gps etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
@@ -46,8 +46,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build && npm run build:cli",
+    "dev": "npm run icons && vite",
+    "build": "npm run icons && tsc --noEmit && vite build && npm run build:cli",
     "preview": "vite preview --host 127.0.0.1 --port 5173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
@@ -57,7 +57,9 @@
     "demo": "npm run build && npx vite preview --open \"/?demo=1\"",
     "build:cli": "tsc -p tsconfig.cli.json && chmod +x dist-cli/cli/main.js",
     "cli": "npm run build:cli && node dist-cli/cli/main.js",
-    "prepublishOnly": "npm run build:cli"
+    "prepublishOnly": "npm run build:cli",
+    "prepack": "npm run build:cli",
+    "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
@@ -65,5 +67,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

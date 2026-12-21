@@ -23,7 +23,7 @@ import {
 // given: it is evidence about origin, so removing it is an explicit
 // choice, never the default.
 
-export const VERSION = '0.3.0';
+export const VERSION = '1.0.0';
 
 export type FailOn = 'high' | 'medium' | 'low' | 'never';
 

@@ -6,3 +6,5 @@ playwright-report/
 .DS_Store
 *.log
 dist-cli/
+public/icon-*.png
+*.tgz

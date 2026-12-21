@@ -2,6 +2,7 @@
 
 ```sh
 npx metaxray photo.jpg
+# or keep it:  npm install -g metaxray
 ```
 
 or just open this. no upload.
@@ -11,7 +12,7 @@ your photo has gps inside. also serial number. also thumbnail
 you deleted?? still there bro. this thing find them and cut them.
 
 jpeg png webp heic avif gif tiff. ok all of them now.
-178 tests. i test a lot because parser bug = leak still there.
+179 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 
@@ -35,6 +36,9 @@ npm run dev
 npm test
 npm run single     # one html file, offline ok
 ```
+
+web version is also a pwa. open it once, install it, then it works
+offline. no account, nothing phoning home.
 
 cli:
 

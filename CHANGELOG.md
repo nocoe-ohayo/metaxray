@@ -8,6 +8,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- GPS findings aggregate into one META-GPS-001 per file (was one HIGH
+  per GPS field — seven for a single location), graded by content:
+  HIGH for real coordinates, MEDIUM for altitude/timestamp-only GPS,
+  LOW for empty/zero coordinates or GPS structure alone. GPS inside
+  XMP (JPEG/PNG/WebP/HEIC packets, EXIF XMLPacket, HEIC meta/xml) is
+  extracted, shown as decimal coordinates, and graded HIGH like EXIF
+  GPS instead of hiding in the MEDIUM packet finding; XMP OwnerName
+  likewise surfaces as CameraOwnerName. EXIF 0xa430 now parses as
+  CameraOwnerName (was the raw `IFD00xa430` at MEDIUM) and grades HIGH
+  under META-ID-002, as do Artist/Author tags. Share-card scores are
+  clamped to 0-100, and batch `clearedFiles` no longer counts files
+  that were never high-risk (which rendered a -200 cleared score).
+
+
 - Byte-coverage accounting: every byte is attributed to image /
   structural / metadata / trailing, and nonzero bytes no structure
   explains (HEIC `mdat`/`idat` gaps between item extents, RIFF/PNG

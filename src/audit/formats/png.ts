@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { xmpTags } from '../xmp.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 // Slicing-by-8 CRC32: IDAT is most of a real PNG and every chunk is
@@ -146,7 +147,9 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       }
       const val = bytesPreview(data.subarray(valOff), 160);
       // XML:com.adobe.xmp carries an XMP packet
-      addTag(sink, { key: /xmp/i.test(key) ? 'XMP' : key, value: val, offset: i, length: 12 + len });
+      const isXmp = /xmp/i.test(key);
+      addTag(sink, { key: isXmp ? 'XMP' : key, value: val, offset: i, length: 12 + len });
+      if (isXmp) addTags(sink, xmpTags(data.subarray(valOff), i, 12 + len));
     } else if (type === 'zTXt') {
       const nul = data.indexOf(0);
       const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;

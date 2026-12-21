@@ -62,11 +62,11 @@ and sanitization workbench. TypeScript strict mode, browser runtime
 
 | Rule | Severity | Trigger |
 |---|---|---|
-| META-GPS-001 | HIGH | any GPS field |
-| META-ID-002 | HIGH | serial numbers, owner, ImageUniqueID |
+| META-GPS-001 | HIGH / MEDIUM / LOW | all GPS fields (EXIF GPS IFD, XMP GPS, ©xyz, GPS text) aggregated into one finding: HIGH for real coordinates, MEDIUM for altitude/timestamp-only GPS, LOW for empty/zero coordinates or GPS structure alone |
+| META-ID-002 | HIGH | serial numbers, camera owner name (EXIF 0xa430, XMP OwnerName), artist/author, ImageUniqueID |
 | META-TIME-003 | MEDIUM | capture/modify timestamps, offsets |
 | META-DEV-004 | MEDIUM | make/model/software/lens/MakerNote |
-| META-XMP-005 | MEDIUM | XMP history/creator/IDs |
+| META-XMP-005 | MEDIUM | XMP history/creator/IDs (GPS/owner fields inside XMP are extracted and graded under META-GPS-001 / META-ID-002) |
 | META-THUMB-006 | MEDIUM | embedded thumbnail |
 | META-ICC-007 | LOW | ICC profile |
 | META-TRAIL-008 | HIGH | bytes past logical EOF |

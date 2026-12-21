@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding, } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { xmpTags } from '../xmp.js';
 import {
   computeCoverage, segmentIntervals, unaccountedFinding, type CoverageInterval,
 } from '../coverage.js';
@@ -56,6 +57,7 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       if (r.tags.length === 0) addTag(sink, { key: 'Make', value: bytesPreview(data, 80), offset, length: totalLen });
     } else if (type === 'XMP ') {
       addTag(sink, { key: 'XMP', value: bytesPreview(data, 200), offset, length: totalLen });
+      addTags(sink, xmpTags(data, offset, totalLen));
     } else if (type === 'ICCP') {
       addTag(sink, { key: 'ICCProfile', value: `${data.byteLength} bytes`, offset, length: totalLen });
     }

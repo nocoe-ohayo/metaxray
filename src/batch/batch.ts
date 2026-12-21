@@ -36,7 +36,9 @@ export interface BatchSummary {
   findingsBySeverity: Record<Severity, number>;
   /** Files with at least one HIGH finding before scrubbing. */
   highRiskFiles: number;
-  /** Files whose re-audit shows zero HIGH findings (lossless mode). */
+  /** High-risk files whose re-audit shows zero HIGH findings
+   *  (lossless mode). Never exceeds highRiskFiles: a file that was
+   *  never high-risk cannot be "cleared". */
   clearedFiles: number;
   maxResidualScore: number;
   /** Nonzero bytes no structure explained, summed over audited files. */
@@ -110,9 +112,11 @@ export async function processBatch(inputs: BatchInput[], opts: BatchOptions = {}
         summary.findingsBySeverity[f.severity]++;
         if (f.severity === 'HIGH') high = true;
       }
-      if (high) summary.highRiskFiles++;
+      if (high) {
+        summary.highRiskFiles++;
+        if (item.verify?.high_risk_cleared) summary.clearedFiles++;
+      }
     }
-    if (item.verify?.high_risk_cleared) summary.clearedFiles++;
   }
   return { items, summary };
 }

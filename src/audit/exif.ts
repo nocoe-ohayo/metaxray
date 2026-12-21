@@ -1,5 +1,6 @@
 import type { Tag } from '../types.js';
 import { LATIN1, MAX_TAGS, capWarnings } from '../types.js';
+import { xmpTags } from './xmp.js';
 
 // Safe bounded TIFF/EXIF parser. Guards: depth<=4, tags<=4096, visited offsets,
 // every read bounds-checked against the buffer. Never throws on hostile input.
@@ -12,7 +13,9 @@ const TAG_NAMES: Record<number, string> = {
   0x0132: 'ModifyDate', 0x013b: 'Artist', 0x8298: 'Copyright', 0x8769: 'ExifIFD',
   0x8825: 'GPSIFD', 0xa005: 'InteropIFD', 0x9003: 'DateTimeOriginal',
   0x9004: 'CreateDate', 0x9010: 'OffsetTime', 0x9011: 'OffsetTimeOriginal',
-  0xa431: 'BodySerialNumber', 0xa435: 'LensSerialNumber', 0xa434: 'LensModel',
+  0xa430: 'CameraOwnerName', 0xa431: 'BodySerialNumber',
+  0xa432: 'LensSpecification', 0xa433: 'LensMake',
+  0xa435: 'LensSerialNumber', 0xa434: 'LensModel',
   0xa420: 'ImageUniqueID', 0x927c: 'MakerNote', 0x0201: 'ThumbnailOffset',
   0x0202: 'ThumbnailLength', 0x0100: 'ImageWidth', 0x0101: 'ImageLength',
   0x02bc: 'XMLPacket', 0x83bb: 'IPTC', 0x8649: 'PhotoshopIRB',
@@ -22,7 +25,14 @@ const TAG_NAMES: Record<number, string> = {
 const GPS_NAMES: Record<number, string> = {
   0: 'GPSVersionID', 1: 'GPSLatitudeRef', 2: 'GPSLatitude', 3: 'GPSLongitudeRef',
   4: 'GPSLongitude', 5: 'GPSAltitudeRef', 6: 'GPSAltitude', 7: 'GPSTimeStamp',
-  11: 'GPSDOP', 16: 'GPSImgDirection', 29: 'GPSDateStamp',
+  8: 'GPSSatellites', 9: 'GPSStatus', 10: 'GPSMeasureMode', 11: 'GPSDOP',
+  12: 'GPSSpeedRef', 13: 'GPSSpeed', 14: 'GPSTrackRef', 15: 'GPSTrack',
+  16: 'GPSImgDirectionRef', 17: 'GPSImgDirection', 18: 'GPSMapDatum',
+  19: 'GPSDestLatitudeRef', 20: 'GPSDestLatitude', 21: 'GPSDestLongitudeRef',
+  22: 'GPSDestLongitude', 23: 'GPSDestBearingRef', 24: 'GPSDestBearing',
+  25: 'GPSDestDistanceRef', 26: 'GPSDestDistance', 27: 'GPSProcessingMethod',
+  28: 'GPSAreaInformation', 29: 'GPSDateStamp', 30: 'GPSDifferential',
+  31: 'GPSHPositioningError',
 };
 
 export interface ExifResult { tags: Tag[]; warnings: string[]; hasThumbnail: boolean }
@@ -96,6 +106,17 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
         ? `<implausible count ${cnt}; value not read>`
         : readValue(type, cnt, e + 8);
       tags.push({ key: name, value, offset: baseOffset + e, length: 12 });
+      if (tagId === 0x02bc && cnt <= 1_000_000) {
+        // XMLPacket is an XMP packet riding inside EXIF: its GPS/owner
+        // fields get the same extraction as a standalone XMP carrier.
+        const size = (TYPE_SIZE[type] || 1) * cnt;
+        const off = size <= 4 ? e + 8 : u32(e + 8);
+        if (off + size <= buf.byteLength) {
+          for (const t of xmpTags(buf.subarray(off, off + size), baseOffset + off, size)) {
+            if (tags.length < MAX_TAGS) tags.push(t);
+          }
+        }
+      }
       if (name === 'ThumbnailOffset' || name === 'ThumbnailLength') hasThumbnail = true;
       if (gps || cnt > 1_000_000) continue;
       if (tagId === 0x8769 || tagId === 0xa005) walk(u32(e + 8), depth + 1, false, 'Exif');

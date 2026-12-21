@@ -1,0 +1,98 @@
+import type { Tag } from '../types.js';
+import { LATIN1 } from '../types.js';
+
+// XMP packet scanner for the fields whose severity must not hide inside
+// the generic "XMP packet" MEDIUM finding: GPS coordinates are a HIGH
+// location leak exactly like EXIF GPS, and an owner name is a HIGH
+// identity leak. The packet tag itself is still emitted by callers
+// (META-XMP-005); these extracted tags ride alongside it and the
+// classifier folds the GPS ones into the single aggregated GPS finding.
+//
+// Deliberately not a general XML parser: XMP GPS/owner properties are
+// simple attribute or element values, and a bounded regex scan over the
+// raw bytes cannot be made to allocate or recurse by hostile markup.
+
+/** Scan at most this much of a packet; real XMP is far smaller, and a
+ *  GPS property past the cap still leaves the packet itself reported. */
+const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+/** Cap extracted tags per packet (repeated history entries etc.). */
+const MAX_EXTRACTED = 16;
+
+/** All values of an XMP property, attribute or element form, any prefix. */
+function propertyValues(xml: string, name: string): string[] {
+  const out: string[] = [];
+  const attr = new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'g');
+  for (const m of xml.matchAll(attr)) out.push((m[1] ?? m[2] ?? '').trim());
+  const elem = new RegExp(`<[^>]*:?${name}(?:\\s[^>]*)?>([^<]+)</`, 'g');
+  for (const m of xml.matchAll(elem)) out.push(m[1]!.trim());
+  return out;
+}
+
+/**
+ * XMP GPSCoordinate: "DDD,MM.mmmH" (degrees, decimal minutes,
+ * hemisphere), e.g. 37,46.500N / 122,25.167W. Some writers emit plain
+ * decimal degrees with or without the hemisphere letter, or DMS.
+ * Returns decimal degrees, or null when unparseable/out of range.
+ */
+export function parseXmpCoordinate(raw: string, kind: 'lat' | 'lon'): number | null {
+  const m = /^([+-]?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?:\s*,\s*(\d+(?:\.\d+)?))?\s*([NSEW])?$/i
+    .exec(raw.trim());
+  if (!m) return null;
+  let dec = Math.abs(Number(m[1]));
+  if (m[2] !== undefined) dec += Number(m[2]) / 60;
+  if (m[3] !== undefined) dec += Number(m[3]) / 3600;
+  const hemi = m[4]?.toUpperCase();
+  if (hemi === 'S' || hemi === 'W') dec = -dec;
+  else if (!hemi && Number(m[1]) < 0) dec = -dec;
+  if (!Number.isFinite(dec) || Math.abs(dec) > (kind === 'lat' ? 90 : 180)) return null;
+  return dec;
+}
+
+/** XMP GPSAltitude is an EXIF rational string "num/den" (or a decimal). */
+function parseXmpAltitude(raw: string): number | null {
+  const m = /^([+-]?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/.exec(raw.trim());
+  if (!m) return null;
+  const den = m[2] === undefined ? 1 : Number(m[2]);
+  if (den === 0) return null;
+  const v = Number(m[1]) / den;
+  return Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Extract GPS/owner tags from an XMP packet's raw bytes. `offset` and
+ * `length` describe the carrier (segment/chunk/item/box) for reporting.
+ * Coordinate tag values are "decimal (raw)" so both the human-readable
+ * coordinate and the packet's own spelling survive into the report;
+ * an unparseable coordinate keeps its raw value (the classifier treats
+ * an unreadable coordinate claim as a leak, not as empty).
+ */
+export function xmpTags(data: Uint8Array, offset: number, length: number): Tag[] {
+  const xml = LATIN1.decode(data.subarray(0, MAX_SCAN_BYTES));
+  if (!/GPS|OwnerName/i.test(xml)) return [];
+  const tags: Tag[] = [];
+  const seen = new Set<string>();
+  const push = (key: string, value: string): void => {
+    const dedupe = `${key}:${value}`;
+    if (seen.has(dedupe) || tags.length >= MAX_EXTRACTED) return;
+    seen.add(dedupe);
+    tags.push({ key, value, offset, length });
+  };
+  const coord = (name: string, key: string, kind: 'lat' | 'lon'): void => {
+    for (const raw of propertyValues(xml, name)) {
+      if (!raw) continue;
+      const dec = parseXmpCoordinate(raw, kind);
+      push(key, dec === null ? raw : `${dec.toFixed(6)} (${raw})`);
+    }
+  };
+  coord('GPSLatitude', 'XMPGPSLatitude', 'lat');
+  coord('GPSLongitude', 'XMPGPSLongitude', 'lon');
+  for (const raw of propertyValues(xml, 'GPSAltitude')) {
+    if (!raw) continue;
+    const alt = parseXmpAltitude(raw);
+    push('XMPGPSAltitude', alt === null ? raw : `${alt} (${raw})`);
+  }
+  for (const raw of propertyValues(xml, 'OwnerName')) {
+    if (raw) push('CameraOwnerName', raw);
+  }
+  return tags;
+}

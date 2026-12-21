@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, newTagSink, addTag, addTags, finishTags, capWarnings } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { xmpTags } from '../xmp.js';
 import {
   computeCoverage, unaccountedFinding, type CoverageInterval,
 } from '../coverage.js';
@@ -882,6 +883,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         .map((x) => x.toString(16).padStart(2, '0')).join('');
       if (uuid === XMP_UUID && !allZero(payload)) {
         addTag(sink, { key: 'XMP', value: bytesPreview(payload, 200), offset: n.offset, length: n.size });
+        addTags(sink, xmpTags(payload, n.offset, n.size));
       } else if (!allZero(payload)) {
         addTag(sink, { key: 'MakerNote', value: `uuid ${uuid}`, offset: n.offset, length: n.size });
       }
@@ -895,8 +897,20 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
           value: bytesPreview(b.subarray(tailOffset, tailOffset + tailLength), 120),
           offset: tailOffset, length: tailLength });
       }
+    } else if ((n.type === 'xml ' || n.type === 'bxml') && !allZero(payload)) {
+      // meta/xml carries an XMP packet; bxml is its binary form. Both
+      // were segment-classified metadata but produced no finding.
+      addTag(sink, { key: n.type === 'xml ' ? 'XMP' : 'XMLPacket',
+        value: bytesPreview(payload, 200), offset: n.offset, length: n.size });
+      if (n.type === 'xml ') addTags(sink, xmpTags(payload, n.offset, n.size));
     } else if (UDTA_TAGS[n.type]) {
-      const text = bytesPreview(payload, 200);
+      // ©xyz text is prefixed with u16 length + u16 language; leaving
+      // them in pollutes the coordinate value with stray bytes/digits.
+      const declared = payload.byteLength >= 2 ? (payload[0]! << 8) | payload[1]! : 0;
+      const body = n.type === '©xyz' && payload.byteLength >= 4
+        && declared > 0 && declared <= payload.byteLength - 4
+        ? payload.subarray(4, 4 + declared) : payload;
+      const text = bytesPreview(body, 200);
       if (text.replace(/\./g, '').trim()) {
         addTag(sink, { key: UDTA_TAGS[n.type]!, value: text, offset: n.offset, length: n.size });
       }
@@ -996,6 +1010,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       }
     } else if (cat === 'xmp') {
       addTag(sink, { key: 'XMP', value: bytesPreview(data, 200), offset: first.offset, length: first.length });
+      addTags(sink, xmpTags(data, first.offset, first.length));
     }
   }
 
@@ -1090,6 +1105,7 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
     } else if (n.type === 'TRAILING') {
       zero(n.offset, n.size, 'nested-trailing');
     } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst' || n.type === 'keys'
+        || n.type === 'xml ' || n.type === 'bxml'
         || n.type === 'free' || n.type === 'skip' || n.type === 'emsg' || UDTA_TAGS[n.type]
         || isUnknownBox(n) || n.depthLimited) {
       zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);

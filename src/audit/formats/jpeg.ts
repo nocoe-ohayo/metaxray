@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { xmpTags } from '../xmp.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
@@ -177,6 +178,7 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     } else if (m === 0xe1 && (includesAscii(payload, 'xap/1.0', 32)
         || startsWithAscii(payload, 'http://ns.adobe.com/xmp/extension/'))) {
       addTag(sink, { key: 'XMP', value: bytesPreview(payload, 200), offset: i, length: 2 + len });
+      addTags(sink, xmpTags(payload, i, 2 + len));
     } else if (m === 0xe2 && startsWithAscii(payload, 'ICC_PROFILE')) {
       addTag(sink, { key: 'ICCProfile', value: `${payload.byteLength} bytes`, offset: i, length: 2 + len });
     } else if (m === 0xe2 && startsWithAscii(payload, 'MP Extension')) {

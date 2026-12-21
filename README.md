@@ -85,8 +85,8 @@ scrubs it, then re-audits the output with the same engine so the claim
 
 | Rule | Severity | Examples |
 |---|---|---|
-| `META-GPS-001` | HIGH | GPS coordinates/timestamps, `©xyz`, GPS text chunks |
-| `META-ID-002` | HIGH | camera/lens serials, owner, `ImageUniqueID` |
+| `META-GPS-001` | HIGH/MEDIUM/LOW | all GPS fields (EXIF, XMP, `©xyz`, GPS text) aggregated into one finding with coordinates: HIGH for a real position, MEDIUM for altitude/timestamp-only, LOW for empty/zero coordinates |
+| `META-ID-002` | HIGH | camera/lens serials, camera owner name (EXIF `0xa430`, XMP `OwnerName`), artist/author, `ImageUniqueID` |
 | `META-TIME-003` | MEDIUM | capture/modify timestamps, PNG `tIME`, HEIC `mvhd` |
 | `META-DEV-004` | MEDIUM | make/model/software/lens/MakerNote |
 | `META-XMP-005` | MEDIUM | XMP packets (incl. ExtendedXMP), edit history, document IDs |

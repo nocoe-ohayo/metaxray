@@ -23,6 +23,12 @@ const FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 const sevColor = (s: Severity): string => (s === 'HIGH' ? RED : s === 'MEDIUM' ? AMBER : BLUE);
 const scoreColor = (score: number): string => (score === 0 ? GREEN : score >= 50 ? RED : AMBER);
+/** Every score rendered on a card is clamped to 0-100. A batch summary
+ *  whose cleared count exceeds its high-risk count used to render a
+ *  negative "cleared" score (-200/100); the card must never show a
+ *  score outside the scale, whatever summary it is handed. */
+export const clampScore = (score: number): number =>
+  Number.isFinite(score) ? Math.min(100, Math.max(0, Math.round(score))) : 0;
 
 function counts(r: AuditReport): Record<Severity, number> {
   const c: Record<Severity, number> = { HIGH: 0, MEDIUM: 0, LOW: 0 };
@@ -44,9 +50,10 @@ ${body}
 function scoreBlock(x: number, label: string, score: number | null, sub: string): string {
   // null = not scrubbed yet. Showing a green 0 there read as "clean"
   // before anything was removed, so render a muted dash instead.
-  const shown = score === null ? '—' : String(score);
-  const color = score === null ? MUTED : scoreColor(score);
-  const barW = score === null ? 0 : Math.round(4 * Math.min(100, Math.max(0, score)));
+  const clamped = score === null ? null : clampScore(score);
+  const shown = clamped === null ? '—' : String(clamped);
+  const color = clamped === null ? MUTED : scoreColor(clamped);
+  const barW = clamped === null ? 0 : Math.round(4 * clamped);
   return `<text x="${x}" y="216" font-family="${FONT}" font-size="20" fill="${MUTED}">${escHtml(label)}</text>
 <text x="${x}" y="320" font-family="${FONT}" font-size="104" font-weight="700" fill="${color}">${shown}</text>
 ${score === null ? '' : `<text x="${x + shown.length * 64 + 8}" y="320" font-family="${FONT}" font-size="28" fill="${MUTED}">/100</text>`}
@@ -89,7 +96,8 @@ export function renderBatchShareCardSvg(s: BatchSummary): string {
     scoreBlock(64, `BATCH · ${s.total} files`, s.maxResidualScore,
       `worst file · ${f.HIGH} high · ${f.MEDIUM} medium · ${f.LOW} low`),
     `<text x="560" y="300" font-family="${FONT}" font-size="56" fill="${MUTED}">&#8594;</text>`,
-    scoreBlock(680, 'CLEARED', s.highRiskFiles === 0 ? 0 : Math.round((100 * (s.highRiskFiles - s.clearedFiles)) / s.highRiskFiles),
+    scoreBlock(680, 'CLEARED', s.highRiskFiles <= 0 ? 0
+      : clampScore((100 * (s.highRiskFiles - s.clearedFiles)) / s.highRiskFiles),
       `${s.clearedFiles}/${s.highRiskFiles} high-risk files cleared`),
     `<text x="64" y="470" font-family="${FONT}" font-size="22" fill="${TEXT}">${s.succeeded} ok · ${s.failed} failed · ${s.totalBytesIn} &#8594; ${s.totalBytesOut} bytes</text>`,
   ].join('\n');

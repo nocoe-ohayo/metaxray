@@ -226,9 +226,9 @@ describe('review fixes: verify/batch', () => {
     const before = await audit(input);
     expect(before.ok).toBe(true);
     if (!before.ok) return;
-    const gps = before.value.findings.find((f) => f.key === 'GPSLatitude')!;
+    const gps = before.value.findings.find((f) => f.key === 'GPSCoordinates')!;
     const doubled = { ...before.value, findings: [gps, gps] };
-    const v = await verify(doubled, input); // one GPSLatitude retained
+    const v = await verify(doubled, input); // one aggregated GPS finding retained
     expect(v.ok).toBe(true);
     if (v.ok) expect(v.value.removed_findings).toHaveLength(1);
 

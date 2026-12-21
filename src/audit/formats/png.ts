@@ -45,6 +45,21 @@ const META = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'iCCP', 'pHYs']);
 // ones included) is treated as a metadata carrier: it can hold arbitrary
 // bytes, so Mode A drops it and the audit reports it.
 const SAFE_ANCILLARY = new Set(['tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'hIST', 'acTL', 'fcTL', 'fdAT']);
+// Rendering ancillaries are only safe at their spec length. A gAMA with
+// 200 bytes is not gamma correction, it is a stash with a friendly name.
+// (fdAT is frame image data, variable length by design.)
+const SAFE_LENGTHS: Record<string, (len: number) => boolean> = {
+  gAMA: (n) => n === 4,
+  cHRM: (n) => n === 32,
+  sRGB: (n) => n === 1,
+  sBIT: (n) => n >= 1 && n <= 4,
+  bKGD: (n) => n === 1 || n === 2 || n === 6,
+  hIST: (n) => n % 2 === 0 && n <= 512, // one u16 per palette entry (<=256)
+  tRNS: (n) => n <= 256, // palette alpha table is the largest legal form
+  acTL: (n) => n === 8,
+  fcTL: (n) => n === 26,
+};
+const KNOWN_CRITICAL = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
 const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && type.charCodeAt(0) <= 0x7a;
 
 export function parsePng(b: Uint8Array): Result<ParsedMedia> {
@@ -61,11 +76,21 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     const data = b.subarray(i + 8, i + 8 + len);
     const storedCrc = u32(i + 8 + len);
     if (crc32(b.subarray(i + 4, i + 8 + len)) !== storedCrc) warnings.push(`PNG: CRC mismatch in ${type} at ${i}`);
-    const unknownAncillary = isAncillary(type) && !META.has(type) && !SAFE_ANCILLARY.has(type);
+    const badSafeLength = SAFE_ANCILLARY.has(type) && SAFE_LENGTHS[type] !== undefined
+      && !SAFE_LENGTHS[type]!(len);
+    if (badSafeLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
+    const unknownAncillary = isAncillary(type) && !META.has(type)
+      && (!SAFE_ANCILLARY.has(type) || badSafeLength);
+    // Unknown critical chunk (uppercase first letter): decoders must
+    // refuse the file, and we cannot prove it is rendering data.
+    const unknownCritical = !isAncillary(type) && !KNOWN_CRITICAL.has(type);
+    if (unknownCritical) warnings.push(`PNG: unknown critical chunk ${type}; treated as metadata carrier`);
     segments.push({ offset: i, length: 12 + len, kind: type, label: type,
-      classification: META.has(type) || unknownAncillary ? 'metadata' : 'image', preview: bytesPreview(data) });
+      classification: META.has(type) || unknownAncillary || unknownCritical ? 'metadata' : 'image', preview: bytesPreview(data) });
     if (type === 'IHDR' && len >= 8) dimensions = { width: u32(i + 8), height: u32(i + 12) };
-    if (unknownAncillary) {
+    if (unknownCritical) {
+      tags.push({ key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    } else if (unknownAncillary) {
       tags.push({ key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (type === 'tEXt' || type === 'iTXt') {
       const nul = data.indexOf(0);
@@ -88,8 +113,17 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       const r = parseExif(data, i + 8); tags.push(...r.tags); warnings.push(...r.warnings);
     } else if (type === 'iCCP') {
       tags.push({ key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
-    } else if (type === 'tIME' && len >= 7) {
-      tags.push({ key: 'ModifyDate', value: `${(data[0]! << 8) | data[1]!}-${data[2]}-${data[3]} ${data[4]}:${data[5]}:${data[6]}`, offset: i, length: 12 + len });
+    } else if (type === 'tIME') {
+      // Report even a malformed tIME: Mode A deletes it either way.
+      const value = len >= 7
+        ? `${(data[0]! << 8) | data[1]!}-${data[2]}-${data[3]} ${data[4]}:${data[5]}:${data[6]}`
+        : bytesPreview(data, 120);
+      tags.push({ key: 'ModifyDate', value, offset: i, length: 12 + len });
+    } else if (type === 'pHYs') {
+      const value = len >= 9
+        ? `${((data[0]! << 24) | (data[1]! << 16) | (data[2]! << 8) | data[3]!) >>> 0}x${((data[4]! << 24) | (data[5]! << 16) | (data[6]! << 8) | data[7]!) >>> 0} unit=${data[8]}`
+        : bytesPreview(data, 120);
+      tags.push({ key: 'pHYs', value, offset: i, length: 12 + len });
     }
     i += 12 + len;
     if (type === 'IEND') { sawIend = true; break; }

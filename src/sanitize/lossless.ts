@@ -30,6 +30,12 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   if (orient && orient.value !== '1') {
     warnings.push(`Orientation=${orient.value} will be stripped; image may appear rotated. Use Mode B (transcode) to bake rotation into pixels.`);
   }
+  const rotation = p.tags.find((t) => t.key === 'Rotation');
+  if (rotation && rotation.value !== '0deg') {
+    // HEIC irot is rendering data and stays; say so, because viewers
+    // that ignore irot will show the photo rotated.
+    warnings.push(`HEIC irot rotation (${rotation.value}) is kept (rendering data); viewers that ignore irot may show the image rotated.`);
+  }
   const removed: string[] = [];
   const keep: Uint8Array[] = [];
 

@@ -3,9 +3,11 @@ import type { BatchResult } from '../batch/batch.js';
 import type { VerifyReceipt } from '../verify/verify.js';
 
 // Standalone HTML audit report export. Self-contained: inline CSS, no
-// scripts, no external resources, strict CSP — safe to open offline or
-// attach to a bug-bounty / privacy report. Every file-derived string is
-// HTML-escaped: metadata previews are attacker-controlled text.
+// scripts, no external resources, strict CSP — safe to *open* offline.
+// It is NOT safe to share publicly: it contains the original metadata
+// values (GPS, serials, previews, hashes). The share card is the
+// public-safe export. Every file-derived string is HTML-escaped:
+// metadata previews are attacker-controlled text.
 
 export const escHtml = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -27,7 +29,8 @@ const shell = (title: string, body: string): string => `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'" />
 <title>${escHtml(title)}</title><style>${CSS}</style></head>
 <body>${body}
-<footer class="muted"><p>Generated locally by MetaXray — zero-upload metadata auditing.
+<footer class="muted"><p>⚠ This report contains original metadata values — do not post it publicly; use the share card for that.<br/>
+Generated locally by MetaXray — zero-upload metadata auditing.
 Residual score = min(100, 35·HIGH + 15·MEDIUM + 5·LOW).
 Out of scope: pixel steganography, sensor PRNU, visual content.</p></footer>
 </body></html>`;
@@ -78,7 +81,7 @@ Removed segments: ${escHtml((opts.removedSegments ?? []).join(', ') || 'nothing'
 Findings removed: ${v.removed_findings.length} · retained: ${v.retained_findings.length}<br/>
 Post-scrub residual score: <b>${v.post_scrub_residual_score}/100</b><br/>
 High-risk cleared: <b class="${v.high_risk_cleared ? 'ok' : 'bad'}">${v.high_risk_cleared}</b> ·
-integrity verified: <b class="${v.integrity_verified ? 'ok' : 'bad'}">${v.integrity_verified}</b></p>
+structural integrity (re-parse only, not a pixel decode): <b class="${v.integrity_verified ? 'ok' : 'bad'}">${v.integrity_verified}</b></p>
 <h3>Retained findings</h3>${findingsTable(v.output_report)}`;
   }
   return shell(`MetaXray audit — ${name}`, body);

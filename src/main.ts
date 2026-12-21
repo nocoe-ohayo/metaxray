@@ -36,14 +36,25 @@ function renderReport(title: string, r: AuditReport): string {
     <table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Key</th><th>Preview</th></tr>${rows || '<tr><td colspan="5">No findings</td></tr>'}</table>`;
 }
 
-async function ingest(bytes: Uint8Array, name = 'media file'): Promise<void> {
-  const gen = ++generation;
-  current = bytes; output = null; receipt = null;
-  batchInputs = null; batchResult = null; singleName = name; lastVerify = undefined; lastReceipt = undefined;
+function clearState(): void {
+  current = null; before = null; output = null; receipt = null;
+  batchInputs = null; batchResult = null; lastVerify = undefined; lastReceipt = undefined;
+  $('controls').hidden = true;
+}
+
+async function ingest(bytes: Uint8Array, name = 'media file', gen = ++generation): Promise<void> {
+  clearState();
+  current = bytes; singleName = name;
   const r = await audit(bytes);
   if (gen !== generation) return; // superseded by a newer ingest
   const el = $('results');
-  if (!r.ok) { el.innerHTML = `<p class="warn">${esc(r.error.code)}: ${esc(r.error.message)}</p>`; return; }
+  if (!r.ok) {
+    // No stale before/controls may survive a failed audit: sanitizing
+    // would pair the new bytes with the previous file's report.
+    clearState();
+    el.innerHTML = `<p class="warn">${esc(r.error.code)}: ${esc(r.error.message)}</p>`;
+    return;
+  }
   before = r.value;
   $('controls').hidden = false;
   ($('export-img') as HTMLButtonElement).disabled = true;
@@ -58,27 +69,33 @@ const MAX_BATCH_BYTES = 200 * 1024 * 1024;
 
 async function ingestFiles(files: File[]): Promise<void> {
   if (files.length === 0) return;
+  const gen = ++generation;
   // Size-check from File metadata *before* reading anything into memory.
   const total = files.reduce((a, f) => a + f.size, 0);
   const tooBig = files.find((f) => f.size > MAX_FILE_BYTES);
   if (tooBig || files.length > MAX_BATCH_FILES || total > MAX_BATCH_BYTES) {
+    clearState();
     $('results').innerHTML = `<p class="warn">${tooBig
       ? `${esc(tooBig.name)} is ${tooBig.size} bytes; the per-file limit is ${MAX_FILE_BYTES}.`
       : `Batch limit is ${MAX_BATCH_FILES} files / ${MAX_BATCH_BYTES} bytes total.`}</p>`;
     return;
   }
-  if (files.length === 1) { await ingest(new Uint8Array(await files[0]!.arrayBuffer()), files[0]!.name); return; }
-  const gen = ++generation;
+  if (files.length === 1) {
+    const bytes = new Uint8Array(await files[0]!.arrayBuffer());
+    if (gen !== generation) return;
+    await ingest(bytes, files[0]!.name, gen);
+    return;
+  }
   const loaded = await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
   if (gen !== generation) return;
+  clearState();
   batchInputs = loaded;
-  batchResult = null; current = null; before = null; output = null; receipt = null; lastReceipt = undefined;
   $('controls').hidden = false;
   ($('export-img') as HTMLButtonElement).disabled = true;
   ($('export-json') as HTMLButtonElement).disabled = true;
   ($('export-html') as HTMLButtonElement).disabled = true;
   ($('export-card') as HTMLButtonElement).disabled = true;
-  $('results').innerHTML = `<p>${files.length} files queued for batch (Mode A lossless). Hit Sanitize &amp; re-audit.</p>`
+  $('results').innerHTML = `<p>${files.length} files queued for batch. Batch is Mode A lossless only (Mode B re-encode is single-file). Hit Sanitize &amp; re-audit.</p>`
     + `<table><tr><th>File</th><th>Bytes</th></tr>${batchInputs.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.bytes.byteLength}</td></tr>`).join('')}</table>`;
 }
 $('file').addEventListener('change', async (e) => {
@@ -100,22 +117,36 @@ $('sanitize').addEventListener('click', async () => {
   const btn = $('sanitize') as HTMLButtonElement;
   if (btn.disabled) return;
   btn.disabled = true;
+  const gen = generation;
+  const keepIcc = ($('keep-icc') as HTMLInputElement).checked;
   try {
   const el0 = $('results');
   if (batchInputs) {
+    const mode = (document.querySelector('input[name=mode]:checked') as HTMLInputElement).value;
+    if (mode !== 'lossless') {
+      // Never silently downgrade Mode B to Mode A for a batch.
+      el0.innerHTML = '<p class="warn">Batch supports Mode A (lossless) only. Switch to Mode A, or drop files one at a time for Mode B re-encode.</p>';
+      return;
+    }
+    const inputs = batchInputs;
     el0.innerHTML = '<p>Batch processing…</p>';
-    batchResult = await processBatch(batchInputs, {
-      mode: 'lossless',
-      onProgress: (done, total, name) => { el0.innerHTML = `<p>Batch ${done}/${total} — ${esc(name)}</p>`; },
+    const result = await processBatch(inputs, {
+      mode: 'lossless', keepIcc,
+      onProgress: (done, total, name) => {
+        if (gen === generation) el0.innerHTML = `<p>Batch ${done}/${total} — ${esc(name)}</p>`;
+      },
     });
+    if (gen !== generation) return; // newer drop superseded this batch
+    batchResult = result;
     const s = batchResult.summary;
     receipt = { summary: s, items: batchResult.items.map(({ output: _o, ...rest }) => rest) };
     el0.innerHTML = `<h2>Batch — ${s.total} files</h2>
       <p>${s.succeeded} ok · ${s.failed} failed · ${s.totalBytesIn} → ${s.totalBytesOut} bytes ·
       HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles}</p>`
-      + batchResult.items.map((item) => item.report
+      + batchResult.items.map((item, idx) => item.report
         ? renderReport(item.name, item.report)
           + `<p>Post-scrub score ${item.verify?.post_scrub_residual_score}/100 · high-risk cleared: <b>${item.verify?.high_risk_cleared}</b></p>`
+          + (item.output ? `<p><button data-batch-download="${idx}">Download sanitized ${esc(item.name)}</button></p>` : '')
         : `<h2>${esc(item.name)}</h2><p class="warn">${esc(item.error?.code ?? '')}: ${esc(item.error?.message ?? '')}</p>`).join('');
     ($('export-json') as HTMLButtonElement).disabled = false;
     ($('export-html') as HTMLButtonElement).disabled = false;
@@ -123,36 +154,41 @@ $('sanitize').addEventListener('click', async () => {
     return;
   }
   if (!current || !before) return;
+  const inputBytes = current; const inputReport = before;
   const mode = (document.querySelector('input[name=mode]:checked') as HTMLInputElement).value;
   const el = $('results');
   let warnings: string[] = []; let extra = '';
   let removedSegments: string[] | undefined;
+  let scrubbedBytes: Uint8Array; let scrubbedMime = 'image/jpeg';
   if (mode === 'lossless') {
-    const r = sanitizeLossless(current);
+    const r = sanitizeLossless(inputBytes, { keepIcc });
     if (!r.ok) { el.innerHTML += `<p class="warn">${esc(r.error.message)}</p>`; return; }
-    output = r.value.bytes; warnings = r.value.warnings;
+    scrubbedBytes = r.value.bytes; warnings = r.value.warnings;
     removedSegments = r.value.removedSegments;
-    outputMime = `image/${before.format}`;
+    scrubbedMime = `image/${inputReport.format}`;
     extra = `Removed: ${removedSegments.join(', ') || 'nothing'}`;
   } else {
-    const mime = before.format === 'png' ? 'image/png' : before.format === 'webp' ? 'image/webp' : 'image/jpeg';
-    const r = await sanitizeTranscode(current, mime);
+    const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
+    const r = await sanitizeTranscode(inputBytes, mime);
+    if (gen !== generation) return;
     if (!r.ok) { el.innerHTML += `<p class="warn">${esc(r.error.message)}</p>`; return; }
-    output = r.value.bytes; warnings = r.value.warnings;
-    outputMime = r.value.mime;
+    scrubbedBytes = r.value.bytes; warnings = r.value.warnings;
+    scrubbedMime = r.value.mime;
     const psnr = Number.isFinite(r.value.psnrDb) ? `${r.value.psnrDb.toFixed(1)}dB` : 'n/a';
     extra = `Δ ${r.value.sizeDeltaBytes}B (${r.value.sizeDeltaPct.toFixed(1)}%) · ${r.value.latencyMs.toFixed(0)}ms · PSNR ${psnr}`;
   }
-  const v = await verify(before, output);
+  const v = await verify(inputReport, scrubbedBytes);
+  if (gen !== generation) return;
+  output = scrubbedBytes; outputMime = scrubbedMime;
   if (!v.ok) { el.innerHTML += `<p class="warn">Re-audit failed: ${esc(v.error.message)}</p>`; return; }
   lastReceipt = v.value;
-  receipt = { before, verify: { ...v.value, output_report: undefined }, after: v.value.output_report };
+  receipt = { before: inputReport, verify: { ...v.value, output_report: undefined }, after: v.value.output_report };
   lastVerify = { fileName: singleName, verify: v.value,
     ...(removedSegments ? { removedSegments } : {}) };
-  el.innerHTML = renderReport('Before — X-Ray', before)
+  el.innerHTML = renderReport('Before — X-Ray', inputReport)
     + `<p>${esc(extra)}</p>` + warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join('')
     + renderReport('After — re-audit (same engine)', v.value.output_report)
-    + `<p>High-risk cleared: <b>${v.value.high_risk_cleared}</b> · integrity: <b>${v.value.integrity_verified}</b></p>`;
+    + `<p>High-risk cleared: <b>${v.value.high_risk_cleared}</b> · structural integrity (re-parse only, not a pixel decode): <b>${v.value.integrity_verified}</b></p>`;
   ($('export-img') as HTMLButtonElement).disabled = false;
   ($('export-json') as HTMLButtonElement).disabled = false;
   } finally {
@@ -167,6 +203,15 @@ const download = (data: BlobPart, name: string, type: string): void => {
   // Revoking synchronously can cancel the download in some browsers.
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 };
+$('results').addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-batch-download]');
+  if (!btn || !batchResult) return;
+  const item = batchResult.items[Number(btn.dataset.batchDownload)];
+  if (!item?.output || !item.report) return;
+  const ext = item.report.format === 'jpeg' ? 'jpg' : item.report.format;
+  const base = item.name.replace(/\.[^.]*$/, '') || 'sanitized';
+  download(item.output as BlobPart, `${base}.sanitized.${ext}`, `image/${item.report.format}`);
+});
 $('export-img').addEventListener('click', () => {
   if (!output) return;
   // Extension follows the *output* mime (Mode B may change format, e.g.

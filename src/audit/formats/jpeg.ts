@@ -59,11 +59,18 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       if (eoi < 0) warnings.push('JPEG: no EOI found in scan data');
       i = end; sawEoi = eoi >= 0; break;
     }
-    // APP0 is only benign when it is the JFIF header; JFXX (APP0) carries a
-    // thumbnail. APP14 (Adobe transform flag) is needed to render CMYK
-    // correctly and holds no user data, so it is structural, not metadata.
+    // APP0/APP14 are only benign in their exact canonical form. A JFIF
+    // header is 14 bytes + an optional RGB thumbnail (3*Xthumb*Ythumb);
+    // anything else in APP0 (JFXX thumbnail, oversized JFIF, junk) is a
+    // metadata carrier. Adobe APP14 is exactly 12 bytes ("Adobe" +
+    // version/flags/transform); extra bytes are a stash, not a flag.
     const isJfif = m === 0xe0 && startsWithAscii(payload, 'JFIF\0');
-    const meta = (isApp && !isJfif && m !== 0xee) || m === 0xfe;
+    const jfifThumb = isJfif && payload.byteLength >= 14
+      ? payload[12]! * payload[13]! : 0;
+    const jfifClean = isJfif && payload.byteLength === 14 && jfifThumb === 0;
+    const adobeClean = m === 0xee && payload.byteLength === 12
+      && startsWithAscii(payload, 'Adobe');
+    const meta = (isApp && !jfifClean && !adobeClean) || m === 0xfe;
     segments.push({ offset: i, length: 2 + len, kind, label: kind, classification: meta ? 'metadata' : 'image', preview: bytesPreview(payload) });
     if (m === 0xe1 && startsWithAscii(payload, 'Exif\0\0')) {
       const r = parseExif(payload.subarray(6), i + 10);
@@ -79,6 +86,8 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       tags.push({ key: 'ThumbnailMPF', value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (m === 0xe0 && startsWithAscii(payload, 'JFXX')) {
       tags.push({ key: 'ThumbnailJFXX', value: `${payload.byteLength} bytes`, offset: i, length: 2 + len });
+    } else if (isJfif && jfifThumb > 0) {
+      tags.push({ key: 'ThumbnailJFIF', value: `${payload[12]}x${payload[13]} JFIF thumbnail in APP0`, offset: i, length: 2 + len });
     } else if (m === 0xed) {
       tags.push({ key: 'IPTC', value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (m === 0xfe) {

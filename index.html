@@ -29,11 +29,12 @@
   <section id="controls" hidden>
     <label><input type="radio" name="mode" value="lossless" checked /> Mode A — Lossless scrub</label>
     <label><input type="radio" name="mode" value="transcode" /> Mode B — Re-encode</label>
+    <label title="Mode A only: keep the ICC colour profile (colours stay exact; the profile itself is retained)"><input type="checkbox" id="keep-icc" /> Keep ICC profile</label>
     <button id="sanitize">Sanitize &amp; re-audit</button>
     <button id="export-img" disabled>Export sanitized image</button>
-    <button id="export-json" disabled>Export JSON receipt</button>
-    <button id="export-html" disabled>Export HTML report</button>
-    <button id="export-card" disabled>Export share card (PNG)</button>
+    <button id="export-json" disabled title="Contains original metadata values — do not share publicly">Export JSON receipt</button>
+    <button id="export-html" disabled title="Contains original metadata values — do not share publicly">Export HTML report</button>
+    <button id="export-card" disabled title="Scores and rule IDs only — safe to post publicly">Export share card (PNG)</button>
   </section>
   <section id="results"></section>
 </main>

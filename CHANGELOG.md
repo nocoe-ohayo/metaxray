@@ -6,6 +6,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Carriers that survived Mode A while re-audit reported 0: JFIF APP0
+  thumbnails / oversized JFIF, non-canonical Adobe APP14, PNG rendering
+  ancillaries at non-spec lengths, unknown PNG critical chunks, HEIC
+  unknown top-level boxes, `keys`/`ilst`, non-XML mime / thumbnail /
+  unknown-type HEIF items, and `infe` item names are now reported and
+  removed/zeroed. Unclassified tags (e.g. PNG `HomeAddress`) classify as
+  META-TEXT-009 instead of passing clean; `pHYs` is reported (LOW).
+- HEIC `colr` with `nclx`/`nclc` primaries is no longer zeroed (only
+  ICC-carrying `prof`/`rICC`); retained `irot` rotation is warned about.
+- Batch: per-file download buttons for sanitized outputs; Mode B with a
+  batch now says so instead of silently using Mode A. "Keep ICC"
+  checkbox wired to Mode A/batch. UI ingest/sanitize race guards
+  (generation checks, stale state cleared on failed/oversized ingest).
+- Honest wording: HTML/JSON reports warn they contain original metadata
+  values (share card is the public-safe export); share card before
+  scrubbing shows "—", not a green 0; integrity is labelled structural
+  re-parse only; README e2e/single-file-CSP/enumeration claims scoped.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

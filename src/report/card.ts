@@ -41,12 +41,17 @@ ${body}
 </svg>`;
 }
 
-function scoreBlock(x: number, label: string, score: number, sub: string): string {
+function scoreBlock(x: number, label: string, score: number | null, sub: string): string {
+  // null = not scrubbed yet. Showing a green 0 there read as "clean"
+  // before anything was removed, so render a muted dash instead.
+  const shown = score === null ? '—' : String(score);
+  const color = score === null ? MUTED : scoreColor(score);
+  const barW = score === null ? 0 : Math.round(4 * Math.min(100, Math.max(0, score)));
   return `<text x="${x}" y="216" font-family="${FONT}" font-size="20" fill="${MUTED}">${escHtml(label)}</text>
-<text x="${x}" y="320" font-family="${FONT}" font-size="104" font-weight="700" fill="${scoreColor(score)}">${score}</text>
-<text x="${x + String(score).length * 64 + 8}" y="320" font-family="${FONT}" font-size="28" fill="${MUTED}">/100</text>
+<text x="${x}" y="320" font-family="${FONT}" font-size="104" font-weight="700" fill="${color}">${shown}</text>
+${score === null ? '' : `<text x="${x + shown.length * 64 + 8}" y="320" font-family="${FONT}" font-size="28" fill="${MUTED}">/100</text>`}
 <rect x="${x}" y="344" width="400" height="14" rx="7" fill="#21262d"/>
-<rect x="${x}" y="344" width="${Math.round(4 * Math.min(100, Math.max(0, score)))}" height="14" rx="7" fill="${scoreColor(score)}"/>
+<rect x="${x}" y="344" width="${barW}" height="14" rx="7" fill="${color}"/>
 <text x="${x}" y="392" font-family="${FONT}" font-size="20" fill="${MUTED}">${escHtml(sub)}</text>`;
 }
 
@@ -71,7 +76,7 @@ export function renderShareCardSvg(before: AuditReport, verify?: VerifyReceipt):
       ? scoreBlock(680, `AFTER · re-audit · ${after.byte_size} bytes`,
           verify!.post_scrub_residual_score,
           verify!.high_risk_cleared ? 'high-risk cleared: yes' : 'high-risk cleared: NO')
-      : scoreBlock(680, 'AFTER', 0, 'not scrubbed yet'),
+      : scoreBlock(680, 'AFTER', null, 'not scrubbed yet'),
     chips,
   ].join('\n');
   return frame(body);

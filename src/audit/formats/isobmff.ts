@@ -25,10 +25,10 @@ const MAX_BOXES = 4096;
 // Container boxes whose payload is exactly child boxes.
 const CONTAINERS = new Set([
   'moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'mvex', 'moof',
-  'traf', 'mfra', 'udta', 'iprp', 'ipco', 'iref', 'grpl', 'strk',
+  'traf', 'mfra', 'udta', 'iprp', 'ipco', 'grpl', 'strk',
 ]);
 // FullBox containers: 4 bytes version/flags before children.
-const FULL_CONTAINERS = new Set(['meta']);
+const FULL_CONTAINERS = new Set(['meta', 'iref']);
 const XMP_UUID = 'be7acfcb97a942e89c71999491e3afac';
 
 export interface BoxNode {
@@ -145,9 +145,17 @@ export interface HeifItem {
   id: number; type: string; extents: ItemExtent[]; contentType?: string;
   /** iloc data_reference_index/construction_method point outside this file. */
   external?: boolean;
+  /** infe item_name (free text, often a filename) + where its bytes live. */
+  itemName?: string; nameOffset?: number; nameLength?: number;
+  /** Referenced as a thumbnail via iref/thmb (from_item_ID). */
+  thumbnail?: boolean;
 }
 
-function parseInfe(b: Uint8Array, n: BoxNode): { id: number; type: string; contentType?: string } | null {
+interface InfeInfo {
+  id: number; type: string; contentType?: string;
+  itemName?: string; nameOffset?: number; nameLength?: number;
+}
+function parseInfe(b: Uint8Array, n: BoxNode): InfeInfo | null {
   const p = boxPayload(b, n);
   if (p.byteLength < 4) return null;
   const version = p[0]!;
@@ -157,18 +165,21 @@ function parseInfe(b: Uint8Array, n: BoxNode): { id: number; type: string; conte
     const typeOff = version === 2 ? 8 : 10;
     if (p.byteLength < typeOff + 4) return null;
     const type = fourcc(p, typeOff);
-    if (type === 'mime') {
-      // item_name\0 content_type\0 [content_encoding\0]
-      const rest = p.subarray(typeOff + 4);
-      const nameEnd = rest.indexOf(0);
-      if (nameEnd >= 0) {
-        const ct = rest.subarray(nameEnd + 1);
-        const ctEnd = ct.indexOf(0);
-        const contentType = LATIN1.decode(ctEnd >= 0 ? ct.subarray(0, ctEnd) : ct);
-        return { id, type, contentType };
-      }
+    // item_name\0 follows the type for every item, not just mime.
+    const rest = p.subarray(typeOff + 4);
+    const nameEnd = rest.indexOf(0);
+    const name: Partial<InfeInfo> = nameEnd > 0 ? {
+      itemName: LATIN1.decode(rest.subarray(0, nameEnd)),
+      nameOffset: n.offset + n.headerSize + typeOff + 4,
+      nameLength: nameEnd,
+    } : {};
+    if (type === 'mime' && nameEnd >= 0) {
+      const ct = rest.subarray(nameEnd + 1);
+      const ctEnd = ct.indexOf(0);
+      const contentType = LATIN1.decode(ctEnd >= 0 ? ct.subarray(0, ctEnd) : ct);
+      return { id, type, contentType, ...name };
     }
-    return { id, type };
+    return { id, type, ...name };
   }
   // v0/v1: item_ID u16, protection u16, item_name\0 content_type\0 ...
   if (p.byteLength < 8) return null;
@@ -180,7 +191,9 @@ function parseInfe(b: Uint8Array, n: BoxNode): { id: number; type: string; conte
   const contentType = LATIN1.decode(ctEnd >= 0 ? ct.subarray(0, ctEnd) : ct);
   const type = contentType === 'application/rdf+xml' ? 'mime'
     : contentType.startsWith('image/') ? contentType.slice(6) : 'mime';
-  return { id: u16be(p, 4), type, contentType };
+  return { id: u16be(p, 4), type, contentType,
+    ...(nameEnd > 0 ? { itemName: LATIN1.decode(rest.subarray(0, nameEnd)),
+      nameOffset: n.offset + n.headerSize + 8, nameLength: nameEnd } : {}) };
 }
 
 function parseIloc(b: Uint8Array, n: BoxNode, warnings: string[], external: Set<number>): Map<number, ItemExtent[]> {
@@ -246,9 +259,24 @@ export function collectItems(b: Uint8Array, roots: BoxNode[], warnings: string[]
       extents = parseIloc(b, n, warnings, external);
     }
   }
+  // iref/thmb: from_item_ID is a thumbnail of the to_item_IDs. The
+  // thumbnail item itself is metadata (it can show uncropped regions),
+  // even though its type looks like a plain image item.
+  const thumbIds = new Set<number>();
+  for (const n of flatten(roots)) {
+    if (n.type !== 'iref') continue;
+    const version = b[n.offset + n.headerSize] ?? 0;
+    for (const ref of n.children) {
+      if (ref.type !== 'thmb') continue;
+      const p = boxPayload(b, ref);
+      if (version === 0 && p.byteLength >= 2) thumbIds.add(u16be(p, 0));
+      else if (version >= 1 && p.byteLength >= 4) thumbIds.add(u32be(p, 0));
+    }
+  }
   for (const item of items.values()) {
     if (external.has(item.id)) { item.external = true; item.extents = []; }
     else item.extents = extents.get(item.id) ?? [];
+    if (thumbIds.has(item.id)) item.thumbnail = true;
   }
   return [...items.values()];
 }
@@ -269,6 +297,31 @@ const UDTA_TAGS: Record<string, string> = {
   '©nam': 'Artist', '©cmt': 'Comment', '©cpy': 'Copyright',
 };
 const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip']);
+// Top-level boxes with a known structural role. Anything else at top
+// level is an unknown carrier: reported and zeroed, like free/skip.
+// ('junk'/'wide'/'pnot' padding deliberately not allowlisted.)
+const KNOWN_TOP_BOXES = new Set([
+  'ftyp', 'styp', 'meta', 'mdat', 'moov', 'moof', 'mfra', 'sidx',
+  'free', 'skip', 'udta', 'uuid',
+]);
+const isUnknownTopBox = (n: BoxNode): boolean =>
+  !n.path.includes('/') && !KNOWN_TOP_BOXES.has(n.type) && n.type !== 'TRAILING';
+// Item types that are the image itself (incl. derived images). Any other
+// item type is metadata until proven otherwise.
+const IMAGE_ITEM_TYPES = new Set([
+  'hvc1', 'hev1', 'hvt1', 'av01', 'avc1', 'jpeg', 'png', 'grid', 'iovl',
+  'iden', 'tmap', 'Exif', 'mime',
+]);
+type ItemCategory = 'exif' | 'xmp' | 'mime' | 'thumbnail' | 'unknown' | 'image';
+function itemCategory(item: HeifItem): ItemCategory {
+  if (item.thumbnail) return 'thumbnail';
+  if (item.type === 'Exif') return 'exif';
+  if (item.type === 'mime') {
+    return item.contentType === 'application/rdf+xml' || item.contentType?.includes('xml')
+      ? 'xmp' : 'mime';
+  }
+  return IMAGE_ITEM_TYPES.has(item.type) ? 'image' : 'unknown';
+}
 
 function macTimeTag(b: Uint8Array, n: BoxNode, tags: Tag[]): void {
   const p = boxPayload(b, n);
@@ -306,16 +359,24 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     const classification: Segment['classification'] =
       n.type === 'TRAILING' ? 'trailing'
       : n.type === 'mdat' ? 'image'
-      : META_BOXES.has(n.type) ? 'metadata'
+      : META_BOXES.has(n.type) || isUnknownTopBox(n) ? 'metadata'
       : 'structural';
     segments.push({
       offset: n.offset, length: n.size, kind: n.type, label: n.path, classification,
       preview: bytesPreview(boxPayload(b, n)),
     });
     if (n.type === 'TRAILING') {
-      extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: n.offset, length: n.size,
-        key: 'TrailingBytes', preview: bytesPreview(b.subarray(n.offset, n.offset + n.size)),
-        remediation: 'Truncate trailing bytes (either mode)' });
+      // Nested leftover bytes are zeroed in place by Mode A; once zero
+      // they carry nothing, so don't keep reporting them forever.
+      if (!allZero(b.subarray(n.offset, n.offset + n.size))) {
+        extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: n.offset, length: n.size,
+          key: 'TrailingBytes', preview: bytesPreview(b.subarray(n.offset, n.offset + n.size)),
+          remediation: 'Truncate trailing bytes (either mode)' });
+      }
+    } else if (isUnknownTopBox(n)) {
+      if (!allZero(boxPayload(b, n))) {
+        tags.push({ key: `UnknownBox${n.type}`, value: bytesPreview(boxPayload(b, n), 120), offset: n.offset, length: n.size });
+      }
     } else if (n.type === 'ftyp') {
       const p = boxPayload(b, n);
       const brands: string[] = [];
@@ -329,6 +390,17 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       const colourType = p.byteLength >= 4 ? fourcc(p, 0) : '';
       if (colourType === 'prof' || colourType === 'rICC') {
         tags.push({ key: 'ICCProfile', value: `${colourType} ${p.byteLength - 4} bytes`, offset: n.offset, length: n.size });
+      } else if (colourType !== 'nclx' && colourType !== 'nclc' && !allZero(p)) {
+        // nclx/nclc are plain colour primaries (rendering data, kept).
+        // Any other colr payload is an unproven carrier.
+        tags.push({ key: `UnknownBoxcolr-${colourType}`, value: bytesPreview(p, 120), offset: n.offset, length: n.size });
+      }
+    } else if (n.type === 'keys' || n.type === 'ilst') {
+      // QuickTime metadata key/value store. ilst was zeroed but never
+      // reported, and keys (the names) was neither.
+      if (!allZero(boxPayload(b, n))) {
+        tags.push({ key: n.type === 'keys' ? 'KeysBox' : 'IlstBox',
+          value: bytesPreview(boxPayload(b, n), 120), offset: n.offset, length: n.size });
       }
     } else if (n.type === 'irot') {
       const p = boxPayload(b, n);
@@ -356,16 +428,40 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     }
   }
 
-  // Items: Exif + XMP payloads live in mdat, located via iloc.
+  // Items: Exif/XMP/text/thumbnail payloads live in mdat, located via iloc.
   for (const item of collectItems(b, roots, warnings)) {
+    const cat = itemCategory(item);
+    // infe item_name is free text (often the original filename) whatever
+    // the item type; Mode A zeroes it, so report it here too.
+    if (item.itemName) {
+      tags.push({ key: 'ItemName', value: item.itemName,
+        offset: item.nameOffset ?? 0, length: item.nameLength ?? item.itemName.length });
+    }
     if (item.external) {
       warnings.push(`HEIF ${item.type} item ${item.id}: externally/idat-referenced; content not parsed`);
       continue;
     }
     const data = itemBytes(b, item);
     const first = item.extents[0];
+    const extentZero = item.extents.length > 0 && item.extents.every((e) =>
+      e.offset + e.length <= b.byteLength && allZero(b.subarray(e.offset, e.offset + e.length)));
+    if (cat !== 'image' && !extentZero) {
+      // Report the carrier itself when its content cannot (or need not)
+      // be parsed: multi-extent, missing extents, non-XML mime, thumbnail
+      // and unknown item types all used to pass silently.
+      const at = first ? { offset: first.offset, length: first.length } : { offset: 0, length: 0 };
+      if (cat === 'thumbnail') {
+        tags.push({ key: 'ThumbnailItem', value: `${item.type} item ${item.id}`, ...at });
+      } else if (cat === 'mime') {
+        tags.push({ key: 'MimeItem', value: `${item.contentType ?? 'unknown type'}${data ? `: ${bytesPreview(data, 120)}` : ''}`, ...at });
+      } else if (cat === 'unknown') {
+        tags.push({ key: `UnknownBoxitem-${item.type}`, value: data ? bytesPreview(data, 120) : `item ${item.id}`, ...at });
+      } else if (!data) {
+        tags.push({ key: cat === 'xmp' ? 'XMP' : 'MakerNote', value: `${item.type} item ${item.id} (content not parsed)`, ...at });
+      }
+    }
     if (!data || !first) {
-      if (item.type === 'Exif' || item.type === 'mime') {
+      if (cat !== 'image') {
         warnings.push(`HEIF ${item.type} item ${item.id}: extents missing/multi-part/out-of-bounds; content not parsed`);
       }
       continue;
@@ -374,7 +470,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       warnings.push(`HEIF ${item.type} item ${item.id}: payload empty/zeroed`);
       continue;
     }
-    if (item.type === 'Exif') {
+    if (cat === 'exif') {
       // Payload: u32 exif_tiff_header_offset, then TIFF header.
       if (data.byteLength < 4) { warnings.push('HEIF Exif item too short'); continue; }
       const tiffStart = 4 + u32be(data, 0);
@@ -384,8 +480,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       if (r.tags.length === 0) {
         tags.push({ key: 'Make', value: bytesPreview(data, 80), offset: first.offset, length: first.length });
       }
-    } else if (item.type === 'mime' &&
-               (item.contentType === 'application/rdf+xml' || item.contentType?.includes('xml'))) {
+    } else if (cat === 'xmp') {
       tags.push({ key: 'XMP', value: bytesPreview(data, 200), offset: first.offset, length: first.length });
     }
   }
@@ -419,9 +514,11 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
   };
 
   for (const item of collectItems(b, roots, warnings)) {
-    const isMeta = item.type === 'Exif' ||
-      (item.type === 'mime' && (item.contentType === 'application/rdf+xml' || item.contentType?.includes('xml')));
-    if (!isMeta) continue;
+    // infe item_name bytes are scrubbed for every item type.
+    if (item.nameOffset !== undefined && item.nameLength) {
+      zero(item.nameOffset, item.nameLength, 'item-name');
+    }
+    if (itemCategory(item) === 'image') continue;
     if (item.external) {
       warnings.push(`HEIF ${item.type} item ${item.id}: externally/idat-referenced; not scrubbed`);
       continue;
@@ -439,12 +536,23 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
       truncateTo = n.offset; removed.push('TRAILING');
     } else if (n.type === 'TRAILING') {
       zero(n.offset, n.size, 'nested-trailing');
-    } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst'
-        || n.type === 'free' || n.type === 'skip' || UDTA_TAGS[n.type]) {
+    } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst' || n.type === 'keys'
+        || n.type === 'free' || n.type === 'skip' || UDTA_TAGS[n.type] || isUnknownTopBox(n)) {
       zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);
-    } else if (n.type === 'colr' && !keepIcc) {
-      zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
-      warnings.push('ICC profile (colr) zeroed; colors may shift.');
+    } else if (n.type === 'colr') {
+      // Only ICC-carrying colr is scrubbed. nclx/nclc colour primaries
+      // are rendering data: zeroing them shifts colours for no privacy
+      // gain, and they were never reported either.
+      const payload = boxPayload(b, n);
+      const colourType = payload.byteLength >= 4 ? fourcc(payload, 0) : '';
+      if (colourType === 'prof' || colourType === 'rICC') {
+        if (!keepIcc) {
+          zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
+          warnings.push('ICC profile (colr) zeroed; colors may shift.');
+        }
+      } else if (colourType !== 'nclx' && colourType !== 'nclc') {
+        zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
+      }
     } else if (n.type === 'mvhd' || n.type === 'tkhd' || n.type === 'mdhd') {
       const p = n.offset + n.headerSize;
       const version = b[p]!;

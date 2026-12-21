@@ -12,8 +12,9 @@ and sanitization workbench. TypeScript strict mode, browser runtime
   network-interception test asserting zero outbound requests (I1).
 - **A2 Incomplete platform stripper** — removes primary EXIF but leaves XMP,
   PNG text chunks, WebP EXIF/XMP chunks, thumbnails, MakerNotes. Mitigated
-  by offset-aware structural scanners for JPEG/PNG/WebP that enumerate every
-  segment/chunk/box, not just EXIF. HEIC/HEIF metadata hides in
+  by offset-aware structural scanners for JPEG/PNG/WebP that enumerate
+  container segments/chunks/boxes (not scan-data or item-payload
+  interiors), not just EXIF. HEIC/HEIF metadata hides in
   meta/iinf+iloc items inside mdat, udta, and mvhd timestamps — all walked.
 - **A3 Malformed/adversarial input** — truncated headers, cyclic IFD
   pointers, overflow lengths, decompression bombs. Mitigated by bounded
@@ -64,7 +65,7 @@ and sanitization workbench. TypeScript strict mode, browser runtime
 | META-THUMB-006 | MEDIUM | embedded thumbnail |
 | META-ICC-007 | LOW | ICC profile |
 | META-TRAIL-008 | HIGH | bytes past logical EOF |
-| META-TEXT-009 | MEDIUM | free-text / unknown metadata carriers (COM, text chunks, unknown ancillary/APPn/chunks, padding boxes) |
+| META-TEXT-009 | MEDIUM (pHYs: LOW) | free-text / unclassified tags / unknown metadata carriers (COM, text chunks, unknown ancillary/APPn/chunks/boxes/items, padding boxes) |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
 
@@ -94,10 +95,15 @@ Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
   box looks identical; both are flagged).
 - HEIC Mode B depends on browser HEIC decode support; Mode A always works.
 - Mode A cannot fix orientation; it warns instead of silently rotating.
-- Unknown carriers are guilty until proven innocent: unknown PNG ancillary
-  chunks, unknown WebP chunks, unknown JPEG APPn segments, and HEIC
-  `free`/`skip` padding are reported (META-TEXT-009) and removed. Rendering
-  ancillaries (tRNS/gAMA/cHRM/sRGB/APNG, JPEG APP14) are retained.
+- Unknown carriers are guilty until proven innocent: unknown PNG
+  ancillary/critical chunks, spec-length-violating rendering ancillaries,
+  unknown WebP chunks, unknown/oversized JPEG APPn segments (incl. JFIF
+  thumbnails and non-canonical APP14), unknown HEIC top-level boxes,
+  non-image HEIF items (non-XML mime, thumbnails, unknown types),
+  `keys`/`ilst`, infe item names, and HEIC `free`/`skip` padding are
+  reported (META-TEXT-009) and removed/zeroed. Rendering data at spec
+  length (tRNS/gAMA/cHRM/sRGB/APNG, canonical JFIF/APP14, HEIC
+  nclx/nclc colr, irot) is retained.
 - HEIF items referenced outside the file (`iloc` data_reference_index != 0
   or construction_method != 0) are reported as warnings and never parsed
   or zeroed — their extents are not file offsets.

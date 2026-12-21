@@ -16,7 +16,10 @@ carries, strips it, and proves it's gone — without uploading a single byte.**
 No install, no file needed: the demo link loads a synthetic photo with
 fake GPS/serial/XMP and runs the full audit → scrub → re-audit loop.
 Or grab the **single-file build** (`npm run single` → `dist/metaxray.html`,
-~52 KB) and double-click it — works offline, forever.
+~52 KB) and double-click it — works offline. (Its CSP is slightly weaker
+than the hosted build: inlining the script requires
+`script-src 'unsafe-inline'`; `connect-src 'none'` is unchanged, so the
+zero-upload guarantee is the same.)
 
 ![MetaXray demo: synthetic sample audited at residual score 100/100 with GPS/XMP/trailing findings, scrubbed, then re-audited at 0/100](docs/demo.gif)
 
@@ -24,11 +27,14 @@ Most "remove EXIF" tools make you upload the very photo you're trying to
 protect, and the ones built into social apps quietly leave XMP packets,
 PNG text chunks, WebP EXIF chunks, embedded thumbnails (which can show
 the part you cropped out!), or bytes appended after the image ends.
-MetaXray enumerates every segment with byte offsets, scrubs at the byte
-level or by re-encoding, then **re-audits the output with the same
-engine** — "removed" is an executable assertion, not marketing. A
-Playwright test intercepts all network traffic and asserts zero outbound
-requests; the page itself ships CSP `connect-src 'none'`.
+MetaXray enumerates container segments/chunks/boxes with byte offsets
+(not the inside of entropy-coded scan data, WebP animation sub-chunks, or
+HEIF item payloads), scrubs at the byte level or by re-encoding, then
+**re-audits the output with the same engine** — "removed" is an
+executable assertion, not marketing. A Playwright test (Chromium,
+load → sample → Mode A sanitize; localhost/blob/data URLs allowed)
+asserts zero outbound requests; the page itself ships CSP
+`connect-src 'none'`.
 
 **Share card**: after a scrub, export a 1200×630 PNG card (scores and
 rule IDs only — no filename, no coordinates, nothing to leak) and post
@@ -45,7 +51,8 @@ Full threat model (A1–A4), invariants (I1–I3), and honest non-goals:
 "Remove EXIF" tools usually ask you to upload the very photo you're trying
 to protect, and platform strippers routinely leave XMP packets, PNG text
 chunks, WebP EXIF chunks, embedded thumbnails, or trailing bytes behind.
-MetaXray enumerates every segment with byte offsets, shows what it found,
+MetaXray enumerates container segments/chunks/boxes with byte offsets,
+shows what it found,
 scrubs it, then re-audits the output with the same engine so the claim
 "removed" is an executable assertion, not marketing.
 
@@ -58,10 +65,14 @@ scrubs it, then re-audits the output with the same engine so the claim
 - **HEIC/HEIF**: ISO-BMFF box walker — Exif/XMP items located via
   meta/iinf+iloc, udta ©xyz GPS, mvhd timestamps, colr ICC, trailing bytes.
   Lossless scrub zeroes metadata payloads in place (iloc offsets preserved).
-- **Batch**: drop multiple files; bounded-concurrency audit + scrub +
-  re-audit with per-file errors and a summary.
-- **HTML report export**: standalone script-free report (single or batch),
-  safe to attach/share; metadata text is HTML-escaped.
+- **Batch**: drop multiple files; bounded-concurrency Mode A audit +
+  scrub + re-audit with per-file errors, a summary, and a download
+  button per sanitized file. (Mode B re-encode is single-file only;
+  the UI says so instead of silently downgrading.)
+- **HTML/JSON report export**: standalone script-free report (single or
+  batch). ⚠ It contains the original metadata values (GPS, serials,
+  hashes) — **not** safe to post publicly. The share card (scores and
+  rule IDs only) is the public-safe export.
 
 ## What it catches
 
@@ -72,10 +83,10 @@ scrubs it, then re-audits the output with the same engine so the claim
 | `META-TIME-003` | MEDIUM | capture/modify timestamps, PNG `tIME`, HEIC `mvhd` |
 | `META-DEV-004` | MEDIUM | make/model/software/lens/MakerNote |
 | `META-XMP-005` | MEDIUM | XMP packets (incl. ExtendedXMP), edit history, document IDs |
-| `META-THUMB-006` | MEDIUM | embedded thumbnails (EXIF, JFXX, MPF index) |
-| `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; opt-in keep) |
+| `META-THUMB-006` | MEDIUM | embedded thumbnails (EXIF, JFIF/JFXX, MPF index, HEIF thmb items) |
+| `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; "Keep ICC" checkbox to retain) |
 | `META-TRAIL-008` | HIGH | bytes appended after EOI / IEND / RIFF / last box |
-| `META-TEXT-009` | MEDIUM | comments, free text, unknown ancillary/APPn/chunks, padding boxes |
+| `META-TEXT-009` | MEDIUM | comments, free text (any unclassified text key), unknown ancillary/APPn/chunks/boxes/items, padding boxes, pHYs (LOW) |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`. Unknown metadata
 carriers are guilty until proven innocent: if MetaXray cannot prove a
@@ -124,10 +135,12 @@ an in-memory JPEG with fake GPS/serial/XMP/trailing payload, no real PII.
 ## Guarantees & limits
 
 - CSP `connect-src 'none'` (plus `form-action 'none'`), zero runtime
-  dependencies, zero telemetry. A Playwright e2e test intercepts all
-  requests/WebSockets across load → sample → sanitize against the
-  production build and asserts zero outbound traffic and zero CSP
-  violations (`npm run test:e2e`, passing).
+  dependencies, zero telemetry. A Playwright e2e test (Chromium only)
+  intercepts requests/WebSockets across load → sample → Mode A sanitize
+  against the production build and asserts zero outbound traffic
+  (localhost/blob/data allowed) and zero CSP violations
+  (`npm run test:e2e`, passing). Export clicks and Mode B are not
+  covered by that test.
 - Bounded parsing: 50 MiB cap, IFD depth/tag limits, cyclic-pointer guard.
 - Out of scope (no claims made): pixel steganography, PRNU, quantization
   fingerprints in lossless mode, visual content, video/audio containers.

@@ -217,6 +217,6 @@ parsing, report what you scrub).
 ## other stuff i made
 
 - [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — database of chinese android sdks + a detector cli, 63 sdks so far
-- [apkhawk](https://github.com/nocoe-ohayo/apkhawk) — apk security scanner cli, no dependencies, 34 rules, sarif output
+- [apkhawk](https://github.com/nocoe-ohayo/apkhawk) — apk security scanner cli, no dependencies, 41 rules, sarif output
 - [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 16 agent skills for auditing apks
 - [vulntriage-mcp](https://github.com/nocoe-ohayo/vulntriage-mcp) — vuln triage mcp tools: scoring, cvss, dedupe, jira drafts

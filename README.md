@@ -11,8 +11,11 @@ https://nocoe-ohayo.github.io/metaxray/?demo=1
 your photo has gps inside. also serial number. also thumbnail
 you deleted?? still there bro. this thing find them and cut them.
 
-jpeg png webp heic avif gif tiff. ok all of them now.
-228 tests. i test a lot because parser bug = leak still there.
+jpeg png webp heic avif gif tiff svg mp4 mov. ok all of them now.
+svg: metadata/title/desc/comments cut, script and drawing stay.
+mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
+chunk offsets dont move and video still plays.
+252 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 
@@ -39,6 +42,9 @@ npm run single     # one html file, offline ok
 
 web version is also a pwa. open it once, install it, then it works
 offline. no account, nothing phoning home.
+
+batch many files, export one zip. scrubbed files + report inside.
+zip is built in your tab too. still no upload.
 
 cli:
 

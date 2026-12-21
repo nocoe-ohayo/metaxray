@@ -25,8 +25,8 @@
 </header>
 <main>
   <section id="drop" tabindex="0">
-    <p>Drop JPEG / PNG / WebP / HEIC / AVIF / GIF / TIFF files here (multiple = batch), paste (Ctrl+V), or</p>
-    <input type="file" id="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/tiff,.heic,.heif,.avif,.gif,.tif,.tiff" />
+    <p>Drop JPEG / PNG / WebP / HEIC / AVIF / GIF / TIFF / SVG / MP4 / MOV files here (multiple = batch), paste (Ctrl+V), or</p>
+    <input type="file" id="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/tiff,image/svg+xml,video/mp4,video/quicktime,.heic,.heif,.avif,.gif,.tif,.tiff,.svg,.mp4,.m4v,.mov" />
     <button id="sample">Load synthetic sample (fake GPS)</button>
   </section>
   <section id="controls" hidden>
@@ -39,6 +39,7 @@
     <button id="export-json" disabled title="Contains original metadata values — do not share publicly">Export JSON receipt</button>
     <button id="export-html" disabled title="Contains original metadata values — do not share publicly">Export HTML report</button>
     <button id="export-card" disabled title="Scores and rule IDs only — safe to post publicly">Export share card (PNG)</button>
+    <button id="export-zip" disabled title="Batch only: scrubbed files + report in one zip, built in this tab">Export batch zip</button>
   </section>
   <section id="results"></section>
 </main>

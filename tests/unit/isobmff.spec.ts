@@ -74,6 +74,7 @@ describe('isobmff/heic', () => {
   it('non-HEIF ISO-BMFF brand is not claimed as heic', () => {
     const b = new Uint8Array(syntheticHeic());
     b.set(new TextEncoder().encode('mp42'), 8);
-    expect(sniffFormat(b)).toBeNull();
+    // mp42 is an MP4 brand: claimed as mp4 now, still never as heic
+    expect(sniffFormat(b)).toBe('mp4');
   });
 });

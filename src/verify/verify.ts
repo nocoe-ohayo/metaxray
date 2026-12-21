@@ -50,6 +50,13 @@ export function structuralDamage(p: ParsedMedia): string[] {
   } else if (p.format === 'tiff') {
     if (![...kinds].some((k) => /^IFD\d+$/.test(k))) out.push('TIFF: no page IFD');
     if (!kinds.has('STRIP') && !kinds.has('TILE')) out.push('TIFF: no strip/tile data');
+  } else if (p.format === 'svg') {
+    if (!kinds.has('SVG')) out.push('SVG: no svg root');
+  } else if (p.format === 'mp4' || p.format === 'mov') {
+    if (!kinds.has('moov')) out.push(`${p.format.toUpperCase()}: no moov`);
+    if (!kinds.has('mdat') && !kinds.has('moof')) {
+      out.push(`${p.format.toUpperCase()}: no mdat`);
+    }
   } else {
     const mdat = p.segments.find((s) => s.kind === 'mdat');
     if (!mdat || mdat.length <= 8) out.push(`${p.format.toUpperCase()}: no mdat payload`);

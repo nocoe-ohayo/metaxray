@@ -364,7 +364,7 @@ describe('P1-4 CLI', () => {
 
     const version = makeDeps({});
     expect(await runCli(['--version'], version.deps)).toBe(0);
-    expect(version.out()).toContain('metaxray 1.0.0');
+    expect(version.out()).toContain('metaxray 1.1.0');
   });
 
   it('--max-score gates on the residual score', async () => {

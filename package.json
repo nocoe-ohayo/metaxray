@@ -1,6 +1,6 @@
 {
   "name": "metaxray",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "check what your photos leak (gps etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
@@ -31,7 +31,11 @@
     "c2pa",
     "content-credentials",
     "ai-metadata",
-    "cli"
+    "cli",
+    "svg",
+    "mp4",
+    "mov",
+    "zip"
   ],
   "type": "module",
   "bin": {

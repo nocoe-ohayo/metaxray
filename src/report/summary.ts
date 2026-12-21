@@ -39,7 +39,9 @@ const tagValue = (r: AuditReport, ...keys: string[]): string | undefined =>
 
 export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
-  const fileLine = `${formatLabel(r.format)} photo${dims} · ${humanBytes(r.byte_size)}`;
+  const noun = r.format === 'mp4' || r.format === 'mov' ? 'video'
+    : r.format === 'svg' ? 'file' : 'photo';
+  const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];
   const preview: SummaryPreviewItem[] = [];
   const addPreview = (label: string, value: string | undefined, severity: Severity): void => {
@@ -56,7 +58,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
 
   const gps = byRule(r, 'META-GPS-001')[0];
   if (gps?.severity === 'HIGH') {
-    lines.push('It reveals where the photo was taken — GPS coordinates are inside the file.');
+    lines.push(`It reveals where the ${noun} was taken — GPS coordinates are inside the file.`);
     addPreview('Location (GPS)', gps.preview, 'HIGH');
   } else if (gps?.severity === 'MEDIUM') {
     lines.push('It carries GPS leftovers (altitude/time/direction), but no coordinates.');

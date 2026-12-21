@@ -4,6 +4,7 @@ import { sanitizeTranscode } from './sanitize/transcode.js';
 import { verify } from './verify/verify.js';
 import { syntheticJpeg } from './fixtures/synthetic.js';
 import { processBatch, type BatchInput, type BatchResult } from './batch/batch.js';
+import { buildBatchZip } from './batch/zip.js';
 import { renderHtmlReport, renderBatchHtmlReport, escHtml } from './report/html.js';
 import { renderShareCardSvg, renderBatchShareCardSvg } from './report/card.js';
 import {
@@ -83,6 +84,7 @@ async function ingest(bytes: Uint8Array, name = 'media file', gen = ++generation
   ($('export-json') as HTMLButtonElement).disabled = true;
   ($('export-html') as HTMLButtonElement).disabled = false;
   ($('export-card') as HTMLButtonElement).disabled = false;
+  ($('export-zip') as HTMLButtonElement).disabled = true;
   el.innerHTML = renderReport(`Before — X-Ray (${name})`, before);
 }
 
@@ -117,6 +119,7 @@ async function ingestFiles(files: File[]): Promise<void> {
   ($('export-json') as HTMLButtonElement).disabled = true;
   ($('export-html') as HTMLButtonElement).disabled = true;
   ($('export-card') as HTMLButtonElement).disabled = true;
+  ($('export-zip') as HTMLButtonElement).disabled = true;
   $('results').innerHTML = `<p>${files.length} files queued for batch. Batch is Mode A lossless only (Mode B re-encode is single-file). Hit Sanitize &amp; re-audit.</p>`
     + `<table><tr><th>File</th><th>Bytes</th></tr>${batchInputs.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.bytes.byteLength}</td></tr>`).join('')}</table>`;
 }
@@ -178,6 +181,7 @@ $('sanitize').addEventListener('click', async () => {
     ($('export-json') as HTMLButtonElement).disabled = false;
     ($('export-html') as HTMLButtonElement).disabled = false;
     ($('export-card') as HTMLButtonElement).disabled = false;
+    ($('export-zip') as HTMLButtonElement).disabled = false;
     return;
   }
   if (!current || !before) return;
@@ -194,6 +198,10 @@ $('sanitize').addEventListener('click', async () => {
     removedSegments = r.value.removedSegments;
     scrubbedMime = formatMime(inputReport.format); // AVIF stays image/avif, never heic
     extra = `Removed: ${removedSegments.join(', ') || 'nothing'}`;
+  } else if (inputReport.format === 'svg' || inputReport.format === 'mp4'
+      || inputReport.format === 'mov') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+    return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
     const r = await sanitizeTranscode(inputBytes, mime);
@@ -252,7 +260,11 @@ $('export-img').addEventListener('click', () => {
   if (!output) return;
   // Extension follows the *output* mime (Mode B may change format, e.g.
   // HEIC/AVIF in -> JPEG out), not the input format.
-  const ext = outputMime === 'image/jpeg' ? 'jpg' : outputMime.replace('image/', '');
+  const ext = outputMime === 'image/jpeg' ? 'jpg'
+    : outputMime === 'image/svg+xml' ? 'svg'
+    : outputMime === 'video/mp4' ? 'mp4'
+    : outputMime === 'video/quicktime' ? 'mov'
+    : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });
 $('export-json').addEventListener('click', () => {
@@ -280,6 +292,16 @@ $('export-json').addEventListener('click', () => {
 $('export-html').addEventListener('click', () => {
   if (batchResult) download(renderBatchHtmlReport(batchResult), 'metaxray-batch-report.html', 'text/html');
   else if (before) download(renderHtmlReport(before, lastVerify ?? { fileName: singleName }), 'metaxray-report.html', 'text/html');
+});
+
+$('export-zip').addEventListener('click', () => {
+  if (!batchResult) return;
+  const zip = buildBatchZip(batchResult);
+  if (!zip.ok) {
+    $('results').innerHTML += `<p class="warn">Zip export failed: ${esc(zip.error.message)}</p>`;
+    return;
+  }
+  download(zip.value as BlobPart, 'metaxray-sanitized.zip', 'application/zip');
 });
 
 $('export-card').addEventListener('click', async () => {

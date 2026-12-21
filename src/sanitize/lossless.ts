@@ -8,6 +8,7 @@ import { planIsobmffScrub } from '../audit/formats/isobmff.js';
 import { crc32, MAX_IDAT_CHECK_BYTES } from '../audit/formats/png.js';
 import { inflateZlibInfo } from '../audit/icc.js';
 import { rebuildTiff } from '../audit/formats/tiff.js';
+import { planMp4Scrub } from '../audit/formats/mp4.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -151,7 +152,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const missing = again.value.findings.filter(
     (f) => f.key.startsWith('Missing'));
   const noImage = missing.length > 0 || damage.some((d) =>
-    /no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR/.test(d));
+    /no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -437,6 +438,40 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     }
     for (const patch of plan.value.patches) {
       if (patch.offset < out.byteLength) out[patch.offset] = patch.value;
+    }
+    return ok({ bytes: out, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'svg') {
+    // Cut the metadata spans the parser marked; drawing, script,
+    // style and text bytes pass through untouched.
+    for (const s of p.segments) {
+      if (s.classification === 'metadata' || s.classification === 'trailing') {
+        removed.push(s.kind);
+        continue;
+      }
+      keep.push(b.subarray(s.offset, s.offset + s.length));
+    }
+    return ok({ bytes: concat(keep), removedSegments: removed, warnings });
+  }
+  if (p.format === 'mp4' || p.format === 'mov') {
+    // Rename metadata boxes to free + zero payloads in place; media
+    // bytes and stco/co64 chunk offsets never move (see mp4.ts).
+    const plan = planMp4Scrub(b, keepProvenance);
+    if (!plan.ok) return plan;
+    const out = new Uint8Array(b.subarray(0, plan.value.truncateTo));
+    for (const f of plan.value.freeAt) {
+      if (f.offset + 8 <= out.byteLength) {
+        out.set([0x66, 0x72, 0x65, 0x65], f.offset + 4); // 'free'
+      }
+      const start = f.offset + f.headerSize;
+      const end = Math.min(out.byteLength, f.offset + f.size);
+      if (start < end) out.fill(0, start, end);
+    }
+    for (const z of plan.value.zeroRanges) {
+      if (z.offset < out.byteLength) {
+        out.fill(0, z.offset, Math.min(out.byteLength, z.offset + z.length));
+      }
     }
     return ok({ bytes: out, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

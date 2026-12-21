@@ -1,5 +1,15 @@
 # changelog
 
+## 1.1.0
+
+- svg now. metadata/title/desc/comments/editor attrs cut, doctype
+  with entities flagged (xxe stuff), script/style/drawing untouched.
+- mp4/mov now. udta/meta gps + encoder + timestamps cut by renaming
+  boxes to free and zeroing them in place. offsets dont move, video
+  still plays. tested with real ffmpeg files, decode still ok.
+- batch export zip. scrubbed files + report, names sanitized so
+  ../../evil.jpg cant zip-slip you. built in tab, no upload.
+
 ## 1.0.0
 
 ok first real release. before this it was just me pushing stuff.

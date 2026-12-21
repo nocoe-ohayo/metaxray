@@ -11,6 +11,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // GPS tags never reach this table: classifyTags folds every GPS field
   // (EXIF GPS IFD, XMP GPS, GPS text/©xyz) into ONE aggregated finding
   // whose severity depends on whether real coordinates are present.
+  { re: /(XxeDoctype|EntityDeclaration)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub removes the DOCTYPE; never open it in a parser that resolves external entities' },
   { re: /(SerialNumber|ImageUniqueID|Artist|Author|Copyright|Owner)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
   { re: /(DateTime|CreateDate|ModifyDate|OffsetTime|Creation|tIME)/i, ruleId: 'META-TIME-003', severity: 'MEDIUM', remediation: 'Strip metadata segments' },
   { re: /(Make|Model|Software|Lens|MakerNote|Firmware|VP8X-EXIF-flag)/i, ruleId: 'META-DEV-004', severity: 'MEDIUM', remediation: 'Strip EXIF (either mode)' },
@@ -20,11 +21,11 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // pHYs is just DPI, but Mode A deletes it, so report it (LOW) too.
   // Density/resolution is just DPI (PNG pHYs, TIFF X/YResolution), but
   // Mode A deletes it, so report it (LOW) too.
-  { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
+  { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit|SvgDoctype)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
   // CRC 对不上 = 内容不可信，不能当干净文件放行
   { re: /^CrcMismatch/, ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH', remediation: 'Scrub rewrites chunk CRCs; verify image decodes' },
   // Free text is where people paste addresses, names and serials by hand.
-  { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad|PlainText|ApplicationExtension|UnknownExtension|UnknownTiffTag|DuplicateTiffTag|HostComputer|DocumentName|PageName)/i,
+  { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad|PlainText|ApplicationExtension|UnknownExtension|UnknownTiffTag|DuplicateTiffTag|HostComputer|DocumentName|PageName|HandlerName|QuickTimeKey|SvgMetadata|EditorAttribute|SvgProcessingInstruction)/i,
     ruleId: 'META-TEXT-009', severity: 'MEDIUM', remediation: 'Strip free-text / unknown metadata carriers' },
 ];
 

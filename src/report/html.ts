@@ -11,7 +11,10 @@ import { summarizeReport } from './summary.js';
 // metadata previews are attacker-controlled text.
 
 export const escHtml = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  // Also strip bidi overrides / C0 controls: metadata text must not
+  // visually spoof the report (e.g. U+202E reversing a filename).
+  s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const CSS = `
 body{background:#0d1117;color:#e6edf3;font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:2rem auto;max-width:960px;padding:0 1rem}

@@ -32,13 +32,13 @@ const esc = escHtml;
 const MAX_RENDER_FINDINGS = 200;
 const MAX_RENDER_SEGMENTS = 512;
 const MAX_RENDER_WARNINGS = 20;
-function renderReport(title: string, r: AuditReport): string {
+function renderReport(title: string, r: AuditReport, maxFindings = MAX_RENDER_FINDINGS): string {
   const bar = r.structural_segments.slice(0, MAX_RENDER_SEGMENTS).map((s) =>
     `<div class="${s.classification}" style="flex:${Math.max(s.length, 1)}" title="${esc(s.kind)} @${s.offset} ${s.length}B"></div>`).join('');
-  const rows = r.findings.slice(0, MAX_RENDER_FINDINGS).map((f) =>
+  const rows = r.findings.slice(0, maxFindings).map((f) =>
     `<tr><td>${f.ruleId}</td><td class="sev-${f.severity}">${f.severity}</td><td>${f.offset}</td><td>${esc(f.key)}</td><td>${esc(f.preview)}</td></tr>`).join('');
-  const moreFindings = r.findings.length > MAX_RENDER_FINDINGS
-    ? `<tr><td colspan="5">…and ${r.findings.length - MAX_RENDER_FINDINGS} more findings (see JSON export)</td></tr>` : '';
+  const moreFindings = r.findings.length > maxFindings
+    ? `<tr><td colspan="5">…and ${r.findings.length - maxFindings} more findings (see JSON export)</td></tr>` : '';
   const moreWarnings = r.warnings.length > MAX_RENDER_WARNINGS
     ? `<p class="warn">…and ${r.warnings.length - MAX_RENDER_WARNINGS} more warnings</p>` : '';
   const cov = r.byte_coverage;
@@ -171,7 +171,7 @@ $('sanitize').addEventListener('click', async () => {
       <p>${s.succeeded} ok · ${s.failed} failed · ${s.totalBytesIn} → ${s.totalBytesOut} bytes ·
       HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles} · unaccounted nonzero bytes ${s.totalUnaccountedNonzeroBytes}</p>`
       + batchResult.items.map((item, idx) => item.report
-        ? renderReport(item.name, item.report)
+        ? renderReport(item.name, item.report, 20)
           + `<p>Post-scrub score ${item.verify?.post_scrub_residual_score}/100 · high-risk cleared: <b>${item.verify?.high_risk_cleared}</b> · integrity: <b>${item.verify?.integrity_verified}</b>${item.error ? ` · <span class="warn">${esc(item.error.message)}</span>` : ''}</p>`
           + (item.output ? `<p><button data-batch-download="${idx}">Download sanitized ${esc(item.name)}</button></p>` : '')
         : `<h2>${esc(item.name)}</h2><p class="warn">${esc(item.error?.code ?? '')}: ${esc(item.error?.message ?? '')}</p>`).join('');

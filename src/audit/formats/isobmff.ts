@@ -433,12 +433,29 @@ export function collectItems(b: Uint8Array, roots: BoxNode[], warnings: string[]
   return items;
 }
 
+const MAX_ITEM_ASSEMBLE = 4 * 1024 * 1024;
 const itemBytes = (b: Uint8Array, item: HeifItem): Uint8Array | null => {
-  // Single-extent items only for content parsing; multi-extent still scrubbed.
-  const e = item.extents[0];
-  if (!e || item.extents.length !== 1) return null;
-  if (e.offset < 0 || e.offset + e.length > b.byteLength) return null;
-  return b.subarray(e.offset, e.offset + e.length);
+  // Assemble multi-extent items (capped) for content parsing: an
+  // Exif item split across two extents used to report only a generic
+  // "content not parsed" instead of the GPS inside it.
+  if (item.extents.length === 0) return null;
+  let total = 0;
+  for (const e of item.extents) {
+    if (e.offset < 0 || e.offset + e.length > b.byteLength) return null;
+    total += e.length;
+    if (total > MAX_ITEM_ASSEMBLE) return null;
+  }
+  if (item.extents.length === 1) {
+    const e = item.extents[0]!;
+    return b.subarray(e.offset, e.offset + e.length);
+  }
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const e of item.extents) {
+    out.set(b.subarray(e.offset, e.offset + e.length), o);
+    o += e.length;
+  }
+  return out;
 };
 const allZero = (b: Uint8Array): boolean => b.every((x) => x === 0);
 
@@ -644,7 +661,18 @@ function macTimeTag(b: Uint8Array, n: BoxNode, sink: ReturnType<typeof newTagSin
   } else {
     secs = u32be(p, 4);
   }
-  if (secs === 0) return;
+  if (secs === 0) {
+    // Creation zero but modification set is still a timestamp leak
+    // (scrub zeroes both; audit used to say nothing).
+    const modAt = version === 1 ? 12 : 8;
+    const mod = p.byteLength >= modAt + 4 ? u32be(p, modAt) : 0;
+    if (mod !== 0) {
+      addTag(sink, { key: 'DateTime',
+        value: `${n.type} modification ${mod} (mac epoch)`,
+        offset: n.offset, length: n.size });
+    }
+    return;
+  }
   const ms = (secs - 2082844800) * 1000;
   const iso = Number.isFinite(ms) && ms > -62135596800000 && ms < 8640000000000000
     ? new Date(ms).toISOString() : String(secs);
@@ -1106,8 +1134,16 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         addTag(sink, { key: n.type === 'keys' ? 'KeysBox' : 'IlstBox',
           value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
       }
-    } else if (n.type === 'irot') {
-      if (payload.byteLength >= 1) addTag(sink, { key: 'Rotation', value: `${(payload[0]! & 0x03) * 90}deg`, offset: n.offset, length: n.size });
+    } else if (n.type === 'irot' || n.type === 'imir') {
+      // irot: 6 reserved bits + 2 rotation bits. imir: 7 reserved
+      // bits + 1 axis bit. Reserved bits set is a stash byte.
+      const reservedMask = n.type === 'irot' ? 0xfc : 0xfe;
+      if (payload.byteLength >= 1 && (payload[0]! & reservedMask) !== 0) {
+        addTag(sink, { key: 'ReservedBytesBox',
+          value: `${n.type} reserved bits 0x${(payload[0]! & reservedMask).toString(16)}`,
+          offset: n.offset + n.headerSize, length: 1 });
+      }
+      if (n.type === 'irot' && payload.byteLength >= 1) addTag(sink, { key: 'Rotation', value: `${(payload[0]! & 0x03) * 90}deg`, offset: n.offset, length: n.size });
     } else if (n.type === 'mvhd' || n.type === 'tkhd' || n.type === 'mdhd') {
       macTimeTag(b, n, sink);
       if (n.type === 'tkhd' && payload.byteLength >= 8) {
@@ -1308,6 +1344,37 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
 
   if (samples.unmapped) {
     warnings.push('ISO-BMFF: sample layout not mappable (fragmented or inconsistent tables); mdat accounted wholesale, gaps unproven');
+    // Warning-only meant a fake trun (sample_count=1) laundered any
+    // mdat-gap stash: audit scored it clean and scrub left it. If
+    // mdat holds nonzero bytes no item extent references, that is
+    // unproven data, not a clean bill. (Legit fragmented sequences
+    // get flagged too; scrub still does not touch their frames.)
+    let unproven = 0;
+    for (const n of flatten(roots)) {
+      if (n.type !== 'mdat') continue;
+      const start = n.offset + n.headerSize; const end = n.offset + n.size;
+      const used = items.flatMap((it) => it.extents)
+        .filter((e) => e.offset >= start && e.offset < end)
+        .map((e) => [e.offset, Math.min(end, e.offset + e.length)] as const)
+        .sort((a, c) => a[0] - c[0]);
+      let cursor = start;
+      const gaps: Array<[number, number]> = [];
+      for (const [gs, ge] of used) {
+        if (gs > cursor) gaps.push([cursor, gs]);
+        cursor = Math.max(cursor, ge);
+      }
+      if (cursor < end) gaps.push([cursor, end]);
+      for (const [gs, ge] of gaps) {
+        for (let i = gs; i < ge; i++) if (b[i] !== 0) unproven++;
+      }
+    }
+    if (unproven > 0) {
+      extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+        offset: 0, length: unproven, key: 'UnprovenMdatBytes',
+        preview: `${unproven} nonzero mdat byte(s) not referenced by any item; `
+          + 'sample layout unmappable, so they cannot be proven to be frames',
+        remediation: 'Mode A leaves unmapped mdat untouched; Mode B re-encode or verify with a fragment-aware tool' });
+    }
   }
   const hasImageData = items.some((it) => itemCategory(it) === 'image'
       && it.extents.some((e) => e.length > 0))
@@ -1342,7 +1409,12 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
 // ---- lossless scrub plan ---------------------------------------------------
 
 export interface ScrubRange { offset: number; length: number; label: string }
-export interface HeicScrubPlan { zeroRanges: ScrubRange[]; truncateTo: number; removed: string[]; warnings: string[] }
+export interface HeicScrubPlan {
+  zeroRanges: ScrubRange[]; truncateTo: number; removed: string[];
+  warnings: string[];
+  /** Single-byte rewrites (irot/imir reserved bits cleared, value kept). */
+  patches: Array<{ offset: number; value: number }>;
+}
 
 /**
  * HEIC/AVIF Mode A cannot drop boxes (iloc holds absolute offsets into mdat), so
@@ -1357,6 +1429,7 @@ export function planIsobmffScrub(
   const { roots } = walked.value;
   const warnings: string[] = [];
   const zeroRanges: ScrubRange[] = [];
+  const patches: Array<{ offset: number; value: number }> = [];
   const removed: string[] = [];
   let truncateTo = b.byteLength;
   const zero = (offset: number, length: number, label: string): void => {
@@ -1417,10 +1490,34 @@ export function planIsobmffScrub(
   }
   const coverage = computeCoverage(
     b, heicCoverageIntervals(b, roots, items, samples), Number.POSITIVE_INFINITY);
+  // If iloc could not be parsed (or an image item has no usable
+  // extents), mdat "gaps" may be the image itself. Zeroing them
+  // destroyed the photo and re-audit still passed (mdat nonempty).
+  // Leave mdat/idat gaps untouched in that case, like unmapped
+  // sample layouts; audit already flags them unaccounted.
+  const ilocBroken = warnings.some((w) => w.startsWith('iloc:'))
+    || items.some((it) => itemCategory(it) === 'image'
+      && (it.extents.length === 0 || it.external
+        || it.extents.some((e) => e.offset + e.length > b.byteLength)));
+  const mdatIdatRanges: Range[] = [];
+  for (const n of flatten(roots)) {
+    if (n.type === 'mdat' || n.type === 'idat') {
+      mdatIdatRanges.push({ offset: n.offset + n.headerSize,
+        length: n.size - n.headerSize });
+    }
+  }
+  let skippedGap = false;
   for (const r of coverage.unaccounted_ranges) {
+    if (ilocBroken && mdatIdatRanges.some((m) => overlaps(r, m))) {
+      skippedGap = true;
+      continue;
+    }
     zeroRanges.push({ offset: r.offset, length: r.length, label: 'unaccounted' });
   }
-  if (coverage.unaccounted_nonzero_bytes > 0) removed.push('unaccounted');
+  if (skippedGap) {
+    warnings.push('iloc/item extents unreliable; mdat gaps left untouched rather than zeroing what may be the image');
+  }
+  if (coverage.unaccounted_nonzero_bytes > 0 && !skippedGap) removed.push('unaccounted');
   const mdatTrailing = mdatSizeZeroTrailing(b, roots, items);
   if (mdatTrailing && mdatTrailing.offset < truncateTo) {
     truncateTo = mdatTrailing.offset; removed.push('TRAILING');
@@ -1465,6 +1562,24 @@ export function planIsobmffScrub(
       } else if (colourType !== 'nclx' && colourType !== 'nclc') {
         zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
       }
+    } else if (n.type === 'irot' || n.type === 'imir') {
+      const at = n.offset + n.headerSize;
+      if (at < n.offset + n.size) {
+        const keepMask = n.type === 'irot' ? 0x03 : 0x01;
+        if ((b[at]! & ~keepMask) !== 0) {
+          patches.push({ offset: at, value: b[at]! & keepMask });
+          removed.push(`${n.type}-reserved`);
+        }
+      }
+    } else if (n.type === 'irot' || n.type === 'imir') {
+      const at = n.offset + n.headerSize;
+      if (at < n.offset + n.size) {
+        const keepMask = n.type === 'irot' ? 0x03 : 0x01;
+        if ((b[at]! & ~keepMask) !== 0) {
+          patches.push({ offset: at, value: b[at]! & keepMask });
+          removed.push(`${n.type}-reserved`);
+        }
+      }
     } else if (n.type === 'mvhd' || n.type === 'tkhd' || n.type === 'mdhd') {
       const p = n.offset + n.headerSize;
       const version = b[p]!;
@@ -1474,7 +1589,7 @@ export function planIsobmffScrub(
   }
   const label = isobmffFormat(b) === 'avif' ? 'AVIF' : 'HEIC';
   warnings.push(`${label} lossless scrub zeroes metadata payloads in place (iloc offsets preserved); box structure and image data untouched.`);
-  return ok({ zeroRanges, truncateTo, removed, warnings: capWarnings(warnings) });
+  return ok({ zeroRanges, truncateTo, removed, warnings: capWarnings(warnings), patches });
 }
 
 /** Back-compat alias (the walker now covers AVIF too). */

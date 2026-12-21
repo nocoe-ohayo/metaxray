@@ -170,7 +170,9 @@ describe('png round 2', () => {
       PNG_SIG,
       pngChunk('IHDR', concat([ihdr, enc('SECRET-IHDR')])),
       pngChunk('PLTE', concat([new Uint8Array(768), enc('SECRET-PLTE')])),
-      idat(),
+      // Palette 1x1 IDAT (2 raw bytes); the shared RGB idat() decodes
+      // to 4 and now correctly flags as IDAT size mismatch.
+      pngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x63, 0x60, 0, 0, 0, 2, 0, 1])),
       pngChunk('IEND', enc('SECRET-IEND')),
     ]);
     const { before, scrubbed, verify: v } = await scrubAndReaudit(bytes);

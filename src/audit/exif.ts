@@ -90,17 +90,32 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
       else if (type === 5 || type === 10) {
         const sgn = (v: number): number => (type === 10 && v >= 0x80000000 ? v - 0x100000000 : v);
         const d = sgn(u32(off + i * 8 + 4));
-        nums.push(d === 0 ? 0 : sgn(u32(off + i * 8)) / d);
+        const numr = sgn(u32(off + i * 8));
+        // x/0 is not 0: a GPS rational with denominator 0 and a
+        // nonzero numerator used to read as empty (0,0) coordinates.
+        nums.push(d === 0 ? (numr === 0 ? 0 : Number.NaN) : numr / d);
       }
+      else if (type === 11) nums.push(new DataView(buf.buffer, buf.byteOffset + off + i * 4, 4).getFloat32(0, le));
+      else if (type === 12) nums.push(new DataView(buf.buffer, buf.byteOffset + off + i * 8, 8).getFloat64(0, le));
       else if (type === 6) { const v = buf[off + i] ?? 0; nums.push(v >= 0x80 ? v - 0x100 : v); }
       else nums.push(buf[off + i] ?? 0);
     }
     return nums.map((n) => (Number.isInteger(n) ? String(n) : n.toFixed(6))).join(',');
   };
 
+  // An IFD we refuse to walk (implausible count, too deep, truncated)
+  // still holds whatever it holds. Warning-only meant a GPS IFD with
+  // count 4097 audited clean; leave a tag so it scores.
+  const unwalked = (ifdOff: number, why: string): void => {
+    warn(`EXIF: ${why}`);
+    if (tags.length < MAX_TAGS) {
+      tags.push({ key: 'UnknownExifIFD', value: `${why} at offset ${ifdOff}; contents not parsed`,
+        offset: baseOffset + Math.max(0, ifdOff), length: 2 });
+    }
+  };
   const walk = (ifdOff: number, depth: number, gps: boolean, label: string): void => {
     if (truncated) return;
-    if (depth > 4) { warn('EXIF: depth limit hit'); return; }
+    if (depth > 4) { unwalked(ifdOff, 'depth limit hit'); return; }
     if (tags.length >= MAX_TAGS || visited.size >= MAX_TAGS) {
       truncated = true; warn(`EXIF: tag limit ${MAX_TAGS} hit; remaining tags aggregated`); return;
     }
@@ -108,13 +123,13 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
     if (visited.has(ifdOff)) { warn('EXIF: cyclic IFD pointer ignored'); return; }
     visited.add(ifdOff);
     const count = u16(ifdOff);
-    if (count > 4096) { warn('EXIF: implausible tag count'); return; }
+    if (count > 4096) { unwalked(ifdOff, `implausible tag count ${count}`); return; }
     for (let i = 0; i < count; i++) {
       if (tags.length >= MAX_TAGS) {
         truncated = true; warn(`EXIF: tag limit ${MAX_TAGS} hit; remaining tags aggregated`); return;
       }
       const e = ifdOff + 2 + i * 12;
-      if (e + 12 > buf.byteLength) { warn('EXIF: truncated IFD entry'); return; }
+      if (e + 12 > buf.byteLength) { unwalked(ifdOff, 'truncated IFD entry'); return; }
       const tagId = u16(e); const type = u16(e + 2); const cnt = u32(e + 4);
       const name = gps ? (GPS_NAMES[tagId] ?? `GPS${tagId}`) : (TAG_NAMES[tagId] ?? `${label}0x${tagId.toString(16)}`);
       // An implausible count used to skip the tag entirely: the carrier
@@ -163,7 +178,8 @@ export function parseExif(buf: Uint8Array, baseOffset: number): ExifResult {
     const p = t.value.split(',').map(Number);
     if (p.length === 3 && p.every(Number.isFinite)) {
       let dec = p[0]! + p[1]! / 60 + p[2]! / 3600;
-      if (r && (r.value === 'S' || r.value === 'W')) dec = -dec;
+      const ref = r?.value.trim().toUpperCase();
+      if (ref === 'S' || ref === 'W') dec = -dec;
       if (tags.length < MAX_TAGS) tags.push({ key: out, value: dec.toFixed(6), offset: t.offset, length: t.length });
     }
   };

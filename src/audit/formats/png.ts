@@ -1,6 +1,6 @@
 import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, maxDims, MAX_SEGMENTS } from '../../types.js';
-import { isIccProfile, inflateZlib } from '../icc.js';
+import { isIccProfile, inflateZlib, inflateZlibInfo } from '../icc.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
@@ -83,14 +83,32 @@ const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && typ
 // tEXt/iTXt/zTXt 取值。压缩的真解开再看（有上限），解不开就当
 // 普通文本——以前 zTXt 光靠 key 叫 parameters 就能保留，压缩包
 // 里塞啥都行，那不行。
-function textValue(type: string, data: Uint8Array):
+// Per-file inflate budget. Per-chunk caps alone were a DoS: 200
+// zTXt chunks of 2 KB each expanding to 2 MB took ~26 s to audit
+// (and textValue ran twice per chunk). Total inflated bytes across
+// text + iCCP chunks are capped; past the budget a compressed
+// chunk is treated as an unproven carrier (reported, dropped by
+// scrub, never provenance-kept), which is the safe direction.
+export interface InflateBudget { remaining: number; exhausted: boolean }
+const budgetedInflate = (
+  data: Uint8Array, cap: number, budget: InflateBudget,
+): Uint8Array | null => {
+  const allowed = Math.min(cap, budget.remaining);
+  if (allowed <= 0) { budget.exhausted = true; return null; }
+  const raw = inflateZlib(data, allowed);
+  if (raw) budget.remaining -= raw.byteLength;
+  else if (allowed < cap) budget.exhausted = true;
+  return raw;
+};
+
+function textValue(type: string, data: Uint8Array, budget: InflateBudget):
     { key: string; value: Uint8Array } {
   const nul = data.indexOf(0);
   const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
   if (nul <= 0) return { key, value: data };
   if (type === 'zTXt') {
     const raw = data.byteLength > nul + 2 && data[nul + 1] === 0
-      ? inflateZlib(data.subarray(nul + 2), 2 * 1024 * 1024) : null;
+      ? budgetedInflate(data.subarray(nul + 2), 2 * 1024 * 1024, budget) : null;
     return { key, value: raw ?? data.subarray(nul + 2) };
   }
   if (type === 'iTXt') {
@@ -99,7 +117,7 @@ function textValue(type: string, data: Uint8Array):
     const transEnd = langEnd >= 0 ? data.indexOf(0, langEnd + 1) : -1;
     const body = transEnd >= 0 ? data.subarray(transEnd + 1) : data.subarray(nul + 1);
     if (compFlag === 1) {
-      const raw = inflateZlib(body, 2 * 1024 * 1024);
+      const raw = budgetedInflate(body, 2 * 1024 * 1024, budget);
       return { key, value: raw ?? body };
     }
     return { key, value: body };
@@ -108,13 +126,40 @@ function textValue(type: string, data: Uint8Array):
 }
 
 // iCCP: name\0 compression(0) zlib(ICC)。解开验结构，验不过是假的。
-function validIccp(data: Uint8Array): boolean {
+function validIccp(data: Uint8Array, budget: InflateBudget): boolean {
   const nul = data.indexOf(0);
   if (nul <= 0 || nul > 79 || data[nul + 1] !== 0) return false;
   const name = data.subarray(0, nul);
   if (!name.every((c) => c >= 0x20 && c <= 0x7e)) return false;
-  const raw = inflateZlib(data.subarray(nul + 2), 8 * 1024 * 1024);
+  const raw = budgetedInflate(data.subarray(nul + 2), 8 * 1024 * 1024, budget);
   return raw !== null && isIccProfile(raw);
+}
+
+/** Expected inflated IDAT size from IHDR, or -1 when not computable.
+ *  Used to verify the IDAT zlib stream actually ends where the
+ *  image data ends: bytes after the stream inside IDAT are a stash
+ *  every decoder ignores. Capped: huge declared images skip the
+ *  check rather than inflating gigabytes during an audit. */
+export const MAX_IDAT_CHECK_BYTES = 64 * 1024 * 1024;
+function expectedRawSize(
+  w: number, h: number, bitDepth: number, colourType: number, interlace: number,
+): number {
+  const channels = colourType === 0 || colourType === 3 ? 1
+    : colourType === 2 ? 3 : colourType === 4 ? 2 : colourType === 6 ? 4 : 0;
+  if (!channels || w <= 0 || h <= 0 || ![1, 2, 4, 8, 16].includes(bitDepth)) return -1;
+  const rowBytes = (pw: number): number =>
+    Math.ceil((pw * channels * bitDepth) / 8) + 1; // + filter byte
+  if (interlace !== 1) return rowBytes(w) * h;
+  let total = 0;
+  const passes: Array<[number, number, number, number]> = [
+    [0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4],
+    [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2],
+  ];
+  for (const [x0, y0, dx, dy] of passes) {
+    if (w <= x0 || h <= y0) continue;
+    total += rowBytes(Math.ceil((w - x0) / dx)) * Math.ceil((h - y0) / dy);
+  }
+  return total;
 }
 
 export function parsePng(b: Uint8Array): Result<ParsedMedia> {
@@ -125,6 +170,12 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   let dimensions: ParsedMedia['dimensions'];
   let upper: ParsedMedia['pixelUpperBound'];
   let sawIdat = false;
+  const inflateBudget: InflateBudget =
+    { remaining: 16 * 1024 * 1024, exhausted: false };
+  let ihdrInfo: { w: number; h: number; bitDepth: number;
+    colourType: number; interlace: number } | undefined;
+  const idatParts: Uint8Array[] = [];
+  let idatFirstOffset = -1;
   // 先扫一遍 chunk 头：第一块 PLTE 有几条、IDAT 在哪。tRNS/hIST
   // 合不合法得跟 PLTE 对，单趟走的时候 PLTE 可能还没出现/已过去。
   let plteEntries = -1; let plteAt = -1; let idatAt = -1;
@@ -198,12 +249,16 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     // generation recipe. Dedicated carriers are kept by default.
     let provHits: ProvenanceHit[] = [];
     let dedicatedProv = false;
+    // Inflate a text chunk once and reuse for provenance + tag
+    // (it used to inflate twice per chunk).
+    const tv = type === 'tEXt' || type === 'iTXt' || type === 'zTXt'
+      ? textValue(type, data, inflateBudget) : null;
     if (type === 'caBX') {
       // 结构对的 JUMBF 才算 C2PA；caBX 里写字样冒充的按未知 chunk
       provHits = scanProvenance(data, { dedicated: true });
       dedicatedProv = provHits.some((h) => h.structured);
     } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
-      const { key, value } = textValue(type, data);
+      const { key, value } = tv!;
       if (!/xmp/i.test(key)) {
         provHits = scanProvenance(value, { key });
         // 结构对的参数块才保留；光 key 叫 parameters 的不算
@@ -214,7 +269,9 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       provHits = scanProvenance(data); // 跟着 eXIf 一起删，报一下而已
     }
     // 未知 chunk 里写 c2pa/AI 字样：就是未知 chunk，别蹭保留资格
-    const iccOk = type === 'iCCP' && validIccp(data);
+    // Duplicate iCCP is dropped by scrub either way; inflating every
+    // copy was free DoS work, so only the first is validated.
+    const iccOk = type === 'iCCP' && !duplicate && validIccp(data, inflateBudget);
     if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
       classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate || type === 'hIST' ? 'metadata' : 'image',
       preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}),
@@ -230,11 +287,19 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       upper = maxDims(upper, u32(i + 8), u32(i + 12));
     }
     if (type === 'IHDR' && !duplicate && len >= 10) colourType = data[9]!;
+    if (type === 'IHDR' && !duplicate && len >= 13 && !ihdrInfo) {
+      ihdrInfo = { w: u32(i + 8), h: u32(i + 12), bitDepth: data[8]!,
+        colourType: data[9]!, interlace: data[12]! };
+    }
     if (type === 'fcTL' && len >= 12) {
       // APNG 帧尺寸：seq(4) w(4) h(4)... 帧比画布大就是冲着解码器去的
       upper = maxDims(upper, u32(i + 12), u32(i + 16));
     }
-    if (type === 'IDAT') sawIdat = true;
+    if (type === 'IDAT') {
+      sawIdat = true;
+      if (idatFirstOffset < 0) idatFirstOffset = i;
+      idatParts.push(data);
+    }
     if (duplicate && !META.has(type)) {
       addTag(sink, { key: `DuplicateChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (provHits.length > 0 && type !== 'eXIf'
@@ -261,7 +326,7 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
         addTag(sink, { key: 'UnknownChunkcaBX', value: bytesPreview(data, 120), offset: i, length: 12 + len });
       }
     } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
-      const { key, value } = textValue(type, data);
+      const { key, value } = tv!;
       const isXmp = /xmp/i.test(key);
       addTag(sink, { key: isXmp ? 'XMP' : key, value: bytesPreview(value, 160), offset: i, length: 12 + len });
       if (isXmp) addTags(sink, xmpTags(value, i, 12 + len));
@@ -272,7 +337,9 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       }
       if (r.tags.length === 0) addTag(sink, { key: 'MakerNote', value: `malformed EXIF: ${bytesPreview(data, 80)}`, offset: i, length: 12 + len });
     } else if (type === 'iCCP') {
-      if (iccOk) addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
+      if (duplicate) addTag(sink, { key: 'DuplicateChunkiCCP',
+        value: `duplicate iCCP (${len} bytes)`, offset: i, length: 12 + len });
+      else if (iccOk) addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
       else addTag(sink, { key: 'UnknownChunkiCCP',
         value: `fake/invalid ICC profile (${len} bytes): ${bytesPreview(data, 80)}`,
         offset: i, length: 12 + len });
@@ -290,6 +357,38 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     }
     i += 12 + len;
     if (type === 'IEND') { sawIend = true; break; }
+  }
+  if (inflateBudget.exhausted) {
+    warnings.push('PNG: compressed-text inflate budget exhausted; '
+      + 'later compressed chunks treated as unproven carriers');
+  }
+  // IDAT is one zlib stream split across chunks. Verify it decodes
+  // to exactly the IHDR-implied size and ends there: nonzero bytes
+  // after the stream (or a stream that does not decode) used to
+  // audit clean and survive scrub verbatim inside IDAT.
+  if (sawIdat && ihdrInfo) {
+    const expected = expectedRawSize(ihdrInfo.w, ihdrInfo.h,
+      ihdrInfo.bitDepth, ihdrInfo.colourType, ihdrInfo.interlace);
+    if (expected > 0 && expected <= MAX_IDAT_CHECK_BYTES) {
+      const joined = new Uint8Array(
+        idatParts.reduce((a, x) => a + x.byteLength, 0));
+      let o = 0;
+      for (const part of idatParts) { joined.set(part, o); o += part.byteLength; }
+      const info = inflateZlibInfo(joined, expected);
+      if (!info) {
+        addTag(sink, { key: 'UnknownChunkIDAT',
+          value: `IDAT zlib stream does not decode to the expected ${expected} bytes`,
+          offset: idatFirstOffset, length: 12 });
+      } else if (info.data.byteLength !== expected) {
+        addTag(sink, { key: 'UnknownChunkIDAT',
+          value: `IDAT decoded to ${info.data.byteLength} bytes, IHDR implies ${expected}`,
+          offset: idatFirstOffset, length: 12 });
+      } else if (info.trailingNonZero) {
+        addTag(sink, { key: 'UnknownChunkIDAT',
+          value: `${info.trailingBytes} byte(s) stashed after the IDAT zlib stream`,
+          offset: idatFirstOffset, length: 12 });
+      }
+    }
   }
   if (!sawIend) {
     warnings.push('PNG: no IEND chunk');

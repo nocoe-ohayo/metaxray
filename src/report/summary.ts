@@ -45,7 +45,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
   const addPreview = (label: string, value: string | undefined, severity: Severity): void => {
     if (value && preview.length < 8) {
       // Keep unicode (coordinates separators, prompts); strip controls.
-      const clean = value.replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+      const clean = value.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').trim();
       preview.push({
         label,
         value: clean.length > 110 ? `${clean.slice(0, 110)}…` : clean,

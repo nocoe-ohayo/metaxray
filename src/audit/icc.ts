@@ -36,13 +36,30 @@ export function isIccProfile(b: Uint8Array): boolean {
   const count = u32(b, 128);
   if (count === 0 || count > 256) return false;
   if (132 + count * 12 > b.byteLength) return false;
+  const tableEnd = 132 + count * 12;
+  const ranges: Array<[number, number]> = [[0, tableEnd]];
   for (let i = 0; i < count; i++) {
     const at = 132 + i * 12;
     const sig = tag4(b, at);
     if (!/^[\x20-\x7e]{4}$/.test(sig)) return false;
     const off = u32(b, at + 4); const size = u32(b, at + 8);
-    if (off < 128 || off % 4 !== 0 || size === 0 || off + size > b.byteLength) return false;
+    // Tag data must not overlap the header/tag table itself.
+    if (off < tableEnd || off % 4 !== 0 || size === 0 || off + size > b.byteLength) return false;
+    ranges.push([off, off + size]);
   }
+  // Bytes no tag covers are not profile data. A valid-looking header
+  // plus one small tag used to launder an arbitrary stash in the gap
+  // through keepIcc; alignment padding is zero, anything else is not
+  // a profile we vouch for.
+  ranges.sort((a, c) => a[0] - c[0]);
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    for (let i = cursor; i < Math.min(start, b.byteLength); i++) {
+      if (b[i] !== 0) return false;
+    }
+    cursor = Math.max(cursor, end);
+  }
+  for (let i = cursor; i < b.byteLength; i++) if (b[i] !== 0) return false;
   return true;
 }
 
@@ -79,8 +96,17 @@ const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
   7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 const CLEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
-/** zlib 解压，输出超 maxOut 或结构不对就 null。不抛。 */
-export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null {
+export interface InflateResult {
+  data: Uint8Array;
+  /** Bytes after the zlib stream (adler included in consumed). */
+  trailingBytes: number;
+  trailingNonZero: boolean;
+}
+
+/** zlib 解压，输出超 maxOut 或结构不对就 null。不抛。
+ *  Also reports what sits *after* the stream: garbage past the
+ *  adler inside an IDAT/iCCP is a stash decoders ignore. */
+export function inflateZlibInfo(data: Uint8Array, maxOut: number): InflateResult | null {
   if (data.byteLength < 6) return null;
   const cmf = data[0]!; const flg = data[1]!;
   if ((cmf & 0x0f) !== 8 || ((cmf << 8) + flg) % 31 !== 0 || (flg & 0x20)) return null;
@@ -106,7 +132,21 @@ export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null
     }
     return -1;
   };
-  const out: number[] = [];
+  // Typed-array output with doubling growth: number[] push per byte
+  // plus a modulo per byte in adler made a 400 KB zTXt flood take
+  // ~26 s to audit. This is the hot loop for hostile PNGs.
+  let out = new Uint8Array(Math.min(maxOut, Math.max(1024, data.byteLength * 3)));
+  let outLen = 0;
+  const ensure = (extra: number): boolean => {
+    if (outLen + extra > maxOut) return false;
+    if (outLen + extra > out.byteLength) {
+      const grown = new Uint8Array(Math.min(maxOut,
+        Math.max(out.byteLength * 2, outLen + extra)));
+      grown.set(out.subarray(0, outLen));
+      out = grown;
+    }
+    return true;
+  };
   for (;;) {
     const bfinal = bits(1); const btype = bits(2);
     if (bfinal < 0 || btype < 0 || btype === 3) return null;
@@ -122,8 +162,8 @@ export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null
       if (lo < 0 || hi < 0 || nlo < 0 || nhi < 0) return null;
       const len = lo | (hi << 8);
       if (len !== ((~(nlo | (nhi << 8))) & 0xffff)) return null;
-      if (out.length + len > maxOut) return null;
-      for (let i = 0; i < len; i++) { const v = byte(); if (v < 0) return null; out.push(v); }
+      if (!ensure(len)) return null;
+      for (let i = 0; i < len; i++) { const v = byte(); if (v < 0) return null; out[outLen++] = v; }
     } else {
       let lit: Huff | null; let dist: Huff | null;
       if (btype === 1) {
@@ -168,8 +208,8 @@ export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null
         const sym = decode(lit);
         if (sym < 0) return null;
         if (sym < 256) {
-          out.push(sym);
-          if (out.length > maxOut) return null;
+          if (!ensure(1)) return null;
+          out[outLen++] = sym;
           continue;
         }
         if (sym === 256) break;
@@ -183,9 +223,9 @@ export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null
         const distExtra = DIST_EXTRA[dsym]! ? bits(DIST_EXTRA[dsym]!) : 0;
         if (distExtra < 0) return null;
         const distance = DIST_BASE[dsym]! + distExtra;
-        if (distance > out.length || out.length + length > maxOut) return null;
-        let from = out.length - distance;
-        for (let k = 0; k < length; k++) out.push(out[from++]!);
+        if (distance > outLen || !ensure(length)) return null;
+        let from = outLen - distance;
+        for (let k = 0; k < length; k++) out[outLen++] = out[from++]!;
       }
     }
     if (bfinal) break;
@@ -197,8 +237,29 @@ export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null
   while (tail.length < 4 && pos < data.byteLength) tail.push(data[pos++]!);
   if (tail.length < 4) return null;
   let a = 1; let bsum = 0;
-  for (const v of out) { a = (a + v) % 65521; bsum = (bsum + a) % 65521; }
+  // Deferred modulo (5552 = largest run that cannot overflow u32).
+  for (let i = 0; i < outLen;) {
+    const run = Math.min(outLen - i, 5552);
+    for (let k = 0; k < run; k++) { a += out[i++]!; bsum += a; }
+    a %= 65521; bsum %= 65521;
+  }
   const want = ((tail[0]! << 24) | (tail[1]! << 16) | (tail[2]! << 8) | tail[3]!) >>> 0;
   if (want !== (((bsum << 16) | a) >>> 0)) return null;
-  return new Uint8Array(out);
+  let trailingNonZero = false;
+  for (let i = pos; i < data.byteLength; i++) {
+    if (data[i] !== 0) { trailingNonZero = true; break; }
+  }
+  if (!trailingNonZero && bitCnt >= 8 && (bitBuf & 0xff) !== 0) trailingNonZero = true;
+  return {
+    data: out.slice(0, outLen),
+    trailingBytes: Math.floor(bitCnt / 8) + (data.byteLength - pos),
+    trailingNonZero,
+  };
+}
+
+/** Plain inflate: nonzero bytes after the stream reject the value
+ *  (zero padding is tolerated, a stash is not). */
+export function inflateZlib(data: Uint8Array, maxOut: number): Uint8Array | null {
+  const r = inflateZlibInfo(data, maxOut);
+  return r && !r.trailingNonZero ? r.data : null;
 }

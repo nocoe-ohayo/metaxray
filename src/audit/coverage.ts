@@ -59,6 +59,10 @@ export function computeCoverage(
   const events: Event[] = [];
   let maxPriority = 0;
   for (const iv of intervals) {
+    // A NaN offset/length (unknown TIFF type feeding readNums) used
+    // to wedge the sweep below forever: NaN comparisons are all
+    // false, so the event cursor never advanced.
+    if (!Number.isFinite(iv.offset) || !Number.isFinite(iv.length)) continue;
     const start = Math.max(0, iv.offset);
     const end = Math.min(total, iv.offset + iv.length);
     if (end <= start) continue;

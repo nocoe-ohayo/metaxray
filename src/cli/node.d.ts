@@ -10,7 +10,7 @@ declare module 'node:fs/promises' {
   export function mkdir(path: string, opts: { recursive: boolean }): Promise<unknown>;
   export function stat(
     path: string,
-  ): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
+  ): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number }>;
   export function lstat(path: string): Promise<unknown>;
   export function realpath(path: string): Promise<string>;
   export function readdir(

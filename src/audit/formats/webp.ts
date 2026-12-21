@@ -32,11 +32,23 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   const riffEnd = Math.min(b.byteLength, 8 + u32le(4));
   const segments: Segment[] = [{ offset: 0, length: 12, kind: 'RIFF', label: 'RIFF/WEBP header', classification: 'structural' }];
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
-  if (8 + u32le(4) > b.byteLength) warnings.push('WebP: RIFF size exceeds file size');
+  if (8 + u32le(4) > b.byteLength) {
+    warnings.push('WebP: RIFF size exceeds file size');
+    // Warning-only audited 0/clean on a malformed container.
+    extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+      offset: 4, length: 4, key: 'RiffSizeMismatch',
+      preview: `RIFF size ${u32le(4)} exceeds file size ${b.byteLength - 8}`,
+      remediation: 'Scrub rewrites the RIFF size; verify the image decodes' });
+  }
   let dimensions: ParsedMedia['dimensions'];
   let upper: ParsedMedia['pixelUpperBound'];
   let sawImage = false;
   const seenSingleton = new Set<string>();
+  // Exactly one image form: still (VP8/VP8L) or animation (ANMF).
+  // A VP8 chunk appended after a VP8L (or ANMF after a still) is an
+  // unused carrier decoders ignore; it used to audit clean and
+  // survive scrub verbatim.
+  let imageForm: string | null = null;
   // Pad/reserved bytes that are nonzero get reclassified as metadata
   // in the coverage accounting, not hidden inside the image chunk.
   const reservedIntervals: CoverageInterval[] = [];
@@ -89,7 +101,16 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     // 帧头里 w-1/h-1 也是尺寸声明，进上界（画布小、帧大别想绕）
     const u24 = (o: number): number => b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16);
     upper = maxDims(upper, 1 + u24(start + 14), 1 + u24(start + 17));
-    sawImage = true;
+    // Frame-header flags byte: 6 reserved bits + disposal + blending.
+    // Reserved bits set = stash; scrub clears them.
+    if ((b[start + 8 + 15]! & 0xfc) !== 0) {
+      addTag(sink, { key: 'ReservedBytesANMF',
+        value: `ANMF reserved flag bits 0x${(b[start + 23]! & 0xfc).toString(16)}`,
+        offset: start + 23, length: 1 });
+      reservedIntervals.push({ offset: start + 23, length: 1,
+        classification: 'metadata', priority: 2 });
+    }
+    let frameHasImage = false;
     let j = start + 8 + 16;
     let okParse = true;
     const seenSub = new Set<string>();
@@ -101,9 +122,13 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       const badFixed = FIXED_LENGTH[sub] !== undefined && subLen !== FIXED_LENGTH[sub];
       // VP8X/ANIM/ANMF have no business inside a frame.
       const misplaced = sub === 'VP8X' || sub === 'ANIM' || sub === 'ANMF';
-      const duplicateSub = (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH')
-        && seenSub.has(sub);
+      // One image sub-chunk per frame: VP8 *and* VP8L in one frame
+      // means one of them is an unused carrier.
+      const duplicateSub = ((sub === 'VP8 ' || sub === 'VP8L')
+          && (seenSub.has('VP8 ') || seenSub.has('VP8L')))
+        || (sub === 'ALPH' && seenSub.has('ALPH'));
       if (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH') seenSub.add(sub);
+      if ((sub === 'VP8 ' || sub === 'VP8L') && !duplicateSub) frameHasImage = true;
       const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed || misplaced || duplicateSub;
       if (!pushSegment(segments, { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
         label: `ANMF/${sub}`, classification: meta ? 'metadata' : 'image',
@@ -118,6 +143,16 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         tagChunk(sub, subData, j, 8 + subLen);
       }
       j += 8 + subLen + (subLen % 2);
+    }
+    if (!frameHasImage) {
+      // A frame with no image sub-chunk is not image data; it used
+      // to set sawImage and audit clean.
+      addTag(sink, { key: 'UnknownChunkANMF',
+        value: 'ANMF frame with no VP8/VP8L image sub-chunk',
+        offset: start, length: 8 + len });
+      okParse = false;
+    } else {
+      sawImage = true;
     }
     if (j < end) {
       // Leftover bytes inside the frame that hold no sub-chunk header.
@@ -141,7 +176,13 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     const badFixed = FIXED_LENGTH[type] !== undefined && len !== FIXED_LENGTH[type];
     if (badFixed) warnings.push(`WebP: ${type.trim()} length ${len} violates spec; treated as metadata carrier`);
     const badAnmf = type === 'ANMF' && len < 16;
-    const duplicate = SINGLETON.has(type) && seenSingleton.has(type);
+    // VP8 vs VP8L are different still-image encodings: one file
+    // gets exactly one of them (or ANMF frames), never a mix.
+    const form = type === 'VP8 ' || type === 'VP8L' ? type
+      : type === 'ANMF' ? 'anim' : null;
+    const secondForm = form !== null && imageForm !== null && form !== imageForm;
+    if (form !== null && imageForm === null) imageForm = form;
+    const duplicate = (SINGLETON.has(type) && seenSingleton.has(type)) || secondForm;
     if (SINGLETON.has(type)) seenSingleton.add(type);
     if (duplicate) warnings.push(`WebP: duplicate ${type.trim()} chunk at ${i}; only the first is kept`);
     const meta = type === 'EXIF' || type === 'XMP ' || type === 'ICCP' || !KNOWN.has(type) || badFixed || badAnmf || duplicate;

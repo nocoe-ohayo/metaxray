@@ -321,7 +321,9 @@ describe('webp pad / reserved / duplicates', () => {
     expect(keys).toContain('DuplicateChunkANIM');
     const outKinds = v.output_report.structural_segments.map((s) => s.kind);
     expect(outKinds.filter((k) => k === 'VP8X')).toHaveLength(1);
-    expect(outKinds.filter((k) => k === 'ANIM')).toHaveLength(1);
+    // No ANMF frames in this file, so ANIM does not survive either
+    // (animation flag/chunk must not outlive the frames).
+    expect(outKinds.filter((k) => k === 'ANIM')).toHaveLength(0);
     expect(v.post_scrub_residual_score).toBe(0);
   });
 });

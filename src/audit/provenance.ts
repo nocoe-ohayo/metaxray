@@ -229,7 +229,12 @@ export function isJumbfManifest(data: Uint8Array, jpegApp11 = false): boolean {
   };
   const types = walk(0, b.byteLength, 0);
   if (!types) return false;
-  return types.includes('jumb') && types.includes('jumb/jumd')
+  // A manifest store is jumb boxes and nothing else at top level: a
+  // 'free' sibling next to a real manifest is a stash riding the
+  // provenance keep, not part of the manifest.
+  const topLevel = types.filter((t) => !t.includes('/') && t !== 'jumd-c2pa');
+  return topLevel.length > 0 && topLevel.every((t) => t === 'jumb')
+    && types.includes('jumb/jumd')
     && types.some((t) => t.endsWith('jumd-c2pa'));
 }
 

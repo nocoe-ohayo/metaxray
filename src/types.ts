@@ -109,7 +109,7 @@ export function pushSegment(segments: Segment[], seg: Segment): boolean {
   const last = segments[segments.length - 1];
   // APPn segments are distinct carriers (ICC vs MP Extension APP2 must
   // not merge: keepIcc treats them differently).
-  if (last && last.kind === seg.kind && !seg.kind.startsWith('APP')
+  if (last && last.kind === seg.kind && seg.kind !== 'ANMF' && seg.kind !== 'IMAGE' && !seg.kind.startsWith('APP')
       && !seg.provenance && !last.provenance
       && !seg.duplicate && !last.duplicate && !seg.icc && !last.icc
       && last.classification === seg.classification

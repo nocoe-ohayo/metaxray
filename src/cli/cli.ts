@@ -3,7 +3,8 @@ import { sanitizeLossless } from '../sanitize/lossless.js';
 import { verify } from '../verify/verify.js';
 import { summarizeReport, type PlainSummary } from '../report/summary.js';
 import {
-  formatExtension, type AuditReport, type Finding, type Severity,
+  formatExtension, MAX_FILE_BYTES,
+  type AuditReport, type Finding, type Severity,
 } from '../types.js';
 
 // MetaXray CLI: the same audit/scrub engine as the web workbench, for
@@ -41,6 +42,9 @@ export interface CliOptions {
 
 export interface CliDeps {
   readFile(path: string): Promise<Uint8Array>;
+  /** Size before reading: a multi-GB file must not be slurped into
+   *  memory just to discover it exceeds the 50 MiB audit cap. */
+  fileSize?(path: string): Promise<number>;
   writeFile(path: string, data: Uint8Array): Promise<void>;
   ensureDir(path: string): Promise<void>;
   /** 输出路径是否已存在（symlink 本身也算）。没有就只靠本轮去重。 */
@@ -111,9 +115,12 @@ export function parseArgs(argv: string[]):
       ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('='))] as const
       : [arg, undefined] as const;
     const value = (): string | null => {
-      if (inline !== undefined) return inline.slice(1);
+      if (inline !== undefined) return inline.slice(1) || null;
       const next = args[i + 1];
-      if (next === undefined) return null;
+      // A following flag is not a value: --out-dir --json used to
+      // create a directory literally named --json, and a missing
+      // --max-score value became Number(null) === 0.
+      if (next === undefined || next.startsWith('--')) return null;
       i++;
       return next;
     };
@@ -166,7 +173,8 @@ export function parseArgs(argv: string[]):
         break;
       }
       case '--max-score': {
-        const v = Number(value());
+        const raw = value();
+        const v = raw === null ? Number.NaN : Number(raw);
         if (!Number.isFinite(v) || v < 0 || v > 100) {
           return { ok: false, error: '--max-score needs a number between 0 and 100' };
         }
@@ -231,11 +239,14 @@ export interface ListFsLike {
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif|gif|tiff?)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'dist-cli']);
 export async function collectImageFiles(
-  dir: string, fs: ListFsLike,
+  dir: string, fs: ListFsLike, maxFiles = MAX_CLI_FILES + 1,
 ): Promise<string[]> {
   const out: string[] = [];
   const seenDirs = new Set<string>();
-  const walk = async (current: string): Promise<void> => {
+  const walk = async (current: string, depth = 0): Promise<void> => {
+    // Stop at the cap instead of collecting a whole huge tree first;
+    // depth cap keeps pathological nesting off the stack.
+    if (out.length >= maxFiles || depth > 64) return;
     if (fs.realpath) {
       try {
         const real = await fs.realpath(current);
@@ -246,6 +257,7 @@ export async function collectImageFiles(
     const entries = await fs.readdir(current);
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
+      if (out.length >= maxFiles) return;
       const path = current.endsWith('/') ? `${current}${entry.name}` : `${current}/${entry.name}`;
       let isDir = entry.isDirectory();
       let isFile = entry.isFile();
@@ -256,7 +268,7 @@ export async function collectImageFiles(
         } catch { continue; } // 坏链
       }
       if (isDir) {
-        if (!SKIP_DIRS.has(entry.name)) await walk(path);
+        if (!SKIP_DIRS.has(entry.name)) await walk(path, depth + 1);
       } else if (isFile && IMAGE_EXT.test(entry.name)) {
         out.push(path);
       }
@@ -272,6 +284,13 @@ async function processFile(
 ): Promise<FileResult> {
   let bytes: Uint8Array;
   try {
+    if (deps.fileSize) {
+      const size = await deps.fileSize(file);
+      if (size > MAX_FILE_BYTES) {
+        return { file, ok: false, error: { code: 'TOO_LARGE',
+          message: `File exceeds ${MAX_FILE_BYTES} byte limit (${size} bytes)` } };
+      }
+    }
     bytes = await deps.readFile(file);
   } catch (e) {
     return { file, ok: false, error: { code: 'IO', message: e instanceof Error ? e.message : String(e) } };
@@ -324,6 +343,12 @@ async function processFile(
   return result;
 }
 
+// Filenames and metadata keys are attacker-controlled: strip C0/C1
+// controls and bidi overrides so a crafted name cannot inject ANSI
+// escapes or spoof lines in terminal output.
+const termSafe = (text: string): string =>
+  text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '?');
+
 function renderText(results: FileResult[], options: CliOptions): string {
   const out: string[] = [];
   for (const r of results) {
@@ -364,7 +389,7 @@ function renderText(results: FileResult[], options: CliOptions): string {
     options.failOn, options.maxScore)).length;
   const errorCount = results.filter((r) => !r.ok).length;
   out.push(`metaxray: ${results.length} file(s), ${failedCount} over threshold, ${errorCount} error(s)`);
-  return out.join('\n') + '\n';
+  return out.map(termSafe).join('\n') + '\n';
 }
 
 /** Run the CLI. Returns the process exit code; never throws. */

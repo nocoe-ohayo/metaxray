@@ -67,7 +67,8 @@ function dmsToDecimal(value: string, ref: string | undefined): number | null {
   const parts = value.split(',').map((p) => num(p));
   if (parts.length === 0 || parts.length > 3 || parts.some((p) => p === null)) return null;
   let dec = Math.abs(parts[0]!) + (parts[1] ?? 0) / 60 + (parts[2] ?? 0) / 3600;
-  if (ref === 'S' || ref === 'W' || parts[0]! < 0) dec = -dec;
+  const r = ref?.trim().toUpperCase();
+  if (r === 'S' || r === 'W' || parts[0]! < 0) dec = -dec;
   return dec;
 }
 
@@ -86,26 +87,31 @@ function gpsFinding(tags: Tag[]): Finding {
   // Coordinate claims we could not parse: not proven empty, so HIGH.
   let unparseable = false;
 
-  // EXIF: decimal convenience tags are derived from the DMS pair, so
-  // prefer them and only fall back to DMS when they are absent.
+  // EXIF: decimal convenience tags are derived from the *first* DMS
+  // pair only. Parse the DMS fields too, always: a duplicate/second
+  // GPS IFD with real coordinates behind a first 0,0 pair used to
+  // audit LOW because the decimal pair short-circuited the rest.
   const exifLats = byKey('GPSLatitudeDecimal').map((t) => num(t.value));
   const exifLons = byKey('GPSLongitudeDecimal').map((t) => num(t.value));
-  if (exifLats.length === 0 && exifLons.length === 0) {
-    const latRef = byKey('GPSLatitudeRef')[0]?.value;
-    const lonRef = byKey('GPSLongitudeRef')[0]?.value;
-    for (const t of byKey('GPSLatitude')) {
-      const v = t.value.trim() === '' ? null : dmsToDecimal(t.value, latRef);
-      if (v === null && t.value.trim() !== '') unparseable = true;
-      exifLats.push(v);
-    }
-    for (const t of byKey('GPSLongitude')) {
-      const v = t.value.trim() === '' ? null : dmsToDecimal(t.value, lonRef);
-      if (v === null && t.value.trim() !== '') unparseable = true;
-      exifLons.push(v);
-    }
-  }
   for (let i = 0; i < Math.max(exifLats.length, exifLons.length); i++) {
     pairs.push({ lat: exifLats[i] ?? undefined, lon: exifLons[i] ?? undefined, source: 'EXIF' });
+  }
+  const latRefs = byKey('GPSLatitudeRef');
+  const lonRefs = byKey('GPSLongitudeRef');
+  const dmsLats = byKey('GPSLatitude').map((t, i) => {
+    const v = t.value.trim() === '' ? null
+      : dmsToDecimal(t.value, (latRefs[i] ?? latRefs[0])?.value);
+    if (v === null && t.value.trim() !== '') unparseable = true;
+    return v;
+  });
+  const dmsLons = byKey('GPSLongitude').map((t, i) => {
+    const v = t.value.trim() === '' ? null
+      : dmsToDecimal(t.value, (lonRefs[i] ?? lonRefs[0])?.value);
+    if (v === null && t.value.trim() !== '') unparseable = true;
+    return v;
+  });
+  for (let i = 0; i < Math.max(dmsLats.length, dmsLons.length); i++) {
+    pairs.push({ lat: dmsLats[i] ?? undefined, lon: dmsLons[i] ?? undefined, source: 'EXIF' });
   }
   // XMP: extractor values are "decimal (raw)"; a bare raw value means
   // the packet's coordinate did not parse.
@@ -116,13 +122,16 @@ function gpsFinding(tags: Tag[]): Finding {
     pairs.push({ lat: xmpLats[i] ?? undefined, lon: xmpLons[i] ?? undefined, source: 'XMP' });
   }
   // Destination coordinates leak a place too.
-  const destLat = byKey('GPSDestLatitude')[0];
-  const destLon = byKey('GPSDestLongitude')[0];
-  if (destLat || destLon) {
+  const destLats = byKey('GPSDestLatitude');
+  const destLons = byKey('GPSDestLongitude');
+  const destLatRefs = byKey('GPSDestLatitudeRef');
+  const destLonRefs = byKey('GPSDestLongitudeRef');
+  for (let i = 0; i < Math.max(destLats.length, destLons.length); i++) {
+    const destLat = destLats[i]; const destLon = destLons[i];
     const lat = destLat && destLat.value.trim() !== ''
-      ? dmsToDecimal(destLat.value, byKey('GPSDestLatitudeRef')[0]?.value) : null;
+      ? dmsToDecimal(destLat.value, (destLatRefs[i] ?? destLatRefs[0])?.value) : null;
     const lon = destLon && destLon.value.trim() !== ''
-      ? dmsToDecimal(destLon.value, byKey('GPSDestLongitudeRef')[0]?.value) : null;
+      ? dmsToDecimal(destLon.value, (destLonRefs[i] ?? destLonRefs[0])?.value) : null;
     if ((destLat && destLat.value.trim() !== '' && lat === null)
         || (destLon && destLon.value.trim() !== '' && lon === null)) unparseable = true;
     pairs.push({ lat: lat ?? undefined, lon: lon ?? undefined, source: 'EXIF dest' });

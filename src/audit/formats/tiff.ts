@@ -45,7 +45,7 @@ const RENDERING = new Set([
   322, 323, 324, 325, // tiles
   332, 334, 336, 338, 339, 340, 341, 342, // inks, dot range, extra samples, sample format/range
   347, // JPEGTables
-  512, 515, 517, 518, 519, // JPEG proc/restart/tables
+  512, 515, 517, 518, // JPEG proc/restart/predictors (519 QTables is a pointer array: dropped)
   529, 530, 531, 532, // YCbCr coefficients/subsampling/positioning, reference B/W
 ]);
 const RESOLUTION = new Set([282, 283, 296]); // DPI: reported LOW, dropped
@@ -56,6 +56,61 @@ const MAX_IFD_ENTRIES = 4096;
 
 const typeSize = (type: number): number =>
   type >= 16 && type <= 18 ? 8 : (TIFF_TYPE_SIZE[type] ?? 0);
+
+// A rendering tag is only rendering data in its spec type/count.
+// ImageWidth as a 30-byte ASCII string, or BitsPerSample with 500
+// values, is a stash wearing a trusted tag number: it used to audit
+// clean and survive the rebuild verbatim. Scalars must be one
+// numeric value; per-sample arrays are capped at a generous sample
+// count; palette/transfer tables at their spec maximums.
+const SCALAR_TAGS = new Set([
+  254, 255, 256, 257, 259, 262, 266, 274, 277, 278, 284, 292, 293,
+  317, 322, 323, 332, 334, 512, 515, 531,
+]);
+const PER_SAMPLE_TAGS = new Set([258, 336, 338, 339, 340, 341, 517, 518, 530]);
+function renderingEntryOk(tag: number, type: number, count: number): boolean {
+  if (type === 2 || type === 7) {
+    // ASCII/UNDEFINED rendering values: only JPEGTables (347) is a
+    // byte blob, and it is capped below.
+    return tag === 347 && count <= 65536;
+  }
+  if (SCALAR_TAGS.has(tag)) return count === 1;
+  if (PER_SAMPLE_TAGS.has(tag)) return count >= 1 && count <= 64;
+  switch (tag) {
+    case 273: case 279: case 324: case 325: // strip/tile arrays
+      return count >= 1 && count <= MAX_STRIPS;
+    case 286: case 287: return count === 1; // X/Y position rational
+    case 318: return count === 2; // white point
+    case 297: return count === 2; // page number
+    case 301: return count <= 3 * 65536; // transfer function
+    case 319: return count === 6; // primary chromaticities
+    case 320: return count <= 3 * 65536; // colour map
+    case 321: return count === 2; // halftone hints
+    case 342: return count <= 64; // ink names are ASCII; numeric here is odd but bounded
+    case 529: return count === 3; // YCbCr coefficients
+    case 532: return count === 6; // reference black/white
+    default: return count <= 4096;
+  }
+}
+
+// JPEGTables (347) is an abbreviated JPEG table stream: SOI, then
+// DQT/DHT/DAC/DRI segments, EOI. An APPn/COM segment inside it is a
+// metadata carrier wearing a rendering tag.
+function jpegTablesSuspicious(data: Uint8Array): boolean {
+  if (data.byteLength < 4 || data[0] !== 0xff || data[1] !== 0xd8) return true;
+  let i = 2;
+  while (i + 1 < data.byteLength) {
+    if (data[i] !== 0xff) return true;
+    const m = data[i + 1]!;
+    if (m === 0xd9) return i + 2 !== data.byteLength;
+    if (![0xdb, 0xc4, 0xcc, 0xdd].includes(m)) return true;
+    if (i + 4 > data.byteLength) return true;
+    const len = (data[i + 2]! << 8) | data[i + 3]!;
+    if (len < 2 || i + 2 + len > data.byteLength) return true;
+    i += 2 + len;
+  }
+  return true; // no EOI
+}
 
 interface TiffEntry {
   tag: number; type: number; count: number;
@@ -139,6 +194,7 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
   };
   const readNums = (e: TiffEntry, cap = 64): number[] => {
     const out: number[] = [];
+    if (typeSize(e.type) === 0) return out; // unknown type: no numbers
     const data = entryBytes(e);
     const n = Math.min(e.count, cap);
     for (let k = 0; k < n; k++) {
@@ -231,7 +287,8 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
       const n = Math.min(offsets.length, counts.length);
       for (let k = 0; k < n; k++) {
         const off = offsets[k]!; const len = counts[k]!;
-        if (off < 0 || len < 0 || off + len > b.byteLength) {
+        if (!Number.isFinite(off) || !Number.isFinite(len)
+            || off < 0 || len < 0 || off + len > b.byteLength) {
           warn(`TIFF: ${segKind.toLowerCase()} ${k} extent [${off}, +${len}) out of bounds`);
           continue;
         }
@@ -258,7 +315,18 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
   };
 
   const walkIfd = (offset: number, kind: IfdKind, depth: number): TiffEntry[] | null => {
-    if (depth > 4) { warn('TIFF: IFD nesting depth limit hit'); return null; }
+    const unwalked = (why: string): null => {
+      warn(`TIFF: ${why}`);
+      // A sub-IFD we refuse to walk (huge count, too deep) still
+      // holds its contents; warning-only audited it clean.
+      if (kind !== 'page') {
+        addTag(w.sink, { key: 'UnknownExifIFD',
+          value: `${kind} IFD not parsed: ${why}`,
+          offset: Math.max(0, offset), length: 2 });
+      }
+      return null;
+    };
+    if (depth > 4) return unwalked('IFD nesting depth limit hit');
     const countSize = big ? 8 : 2;
     if (offset <= 0 || offset + countSize > b.byteLength) {
       warn(`TIFF: IFD offset ${offset} out of bounds`);
@@ -268,8 +336,7 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
     visited.add(offset);
     const rawCount = big ? u64(offset) : u16(offset);
     if (rawCount > MAX_IFD_ENTRIES) {
-      warn(`TIFF: IFD at ${offset} declares ${rawCount} entries (cap ${MAX_IFD_ENTRIES}); not walked`);
-      return null;
+      return unwalked(`IFD at ${offset} declares ${rawCount} entries (cap ${MAX_IFD_ENTRIES}); not walked`);
     }
     const count = rawCount;
     const entriesStart = offset + countSize;
@@ -328,7 +395,10 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
 
     for (const e of entries) {
       const name = nameOf(e.tag, kind);
-      const isRendering = (kind === 'page') && RENDERING.has(e.tag) && !e.duplicate;
+      const renderingShapeOk = renderingEntryOk(e.tag, e.type, e.count)
+        && !(e.tag === 347 && !e.broken && jpegTablesSuspicious(entryBytes(e)));
+      const isRendering = (kind === 'page') && RENDERING.has(e.tag)
+        && !e.duplicate && renderingShapeOk;
       const isIcc = e.tag === ICC_TAG && (kind === 'page' || kind === 'subifd');
       // Value-extent accounting. Inline values live inside the IFD
       // block segment already; external values get their own claim.
@@ -351,7 +421,16 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
       }
       if (e.duplicate) continue;
       if (isRendering && e.tag !== 274) continue; // orientation is reported (benign)
-      if (kind === 'page' && RENDERING.has(e.tag) && e.tag !== 274) continue;
+      if (kind === 'page' && RENDERING.has(e.tag) && e.tag !== 274
+          && renderingShapeOk) continue;
+      if (kind === 'page' && RENDERING.has(e.tag) && !renderingShapeOk) {
+        addTag(w.sink, { key: `UnknownTiffTag0x${e.tag.toString(16)}`,
+          value: `${name} with non-spec type ${e.type} count ${e.count}: `
+            + bytesPreview(entryBytes(e), 80),
+          offset: e.entryOffset, length: entrySize });
+        w.droppedNames.push(name);
+        continue;
+      }
 
       // Everything below is reported as a tag.
       if (isIcc) {
@@ -454,7 +533,8 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
     const p = t.value.split(',').map(Number);
     if (p.length === 3 && p.every(Number.isFinite)) {
       let dec = p[0]! + p[1]! / 60 + p[2]! / 3600;
-      if (r && (r.value === 'S' || r.value === 'W')) dec = -dec;
+      const ref = r?.value.trim().toUpperCase();
+      if (ref === 'S' || ref === 'W') dec = -dec;
       addTag(w.sink, { key: out, value: dec.toFixed(6), offset: t.offset, length: t.length });
     }
   };
@@ -534,6 +614,7 @@ export function rebuildTiff(b: Uint8Array, keepIcc: boolean): Result<TiffRebuild
     const data = entryRaw(e);
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const out: number[] = [];
+    if (typeSize(e.type) === 0) return out;
     for (let k = 0; k < Math.min(e.count, cap); k++) {
       const o = k * typeSize(e.type);
       if (o + typeSize(e.type) > data.byteLength) break;
@@ -562,7 +643,9 @@ export function rebuildTiff(b: Uint8Array, keepIcc: boolean): Result<TiffRebuild
     for (const e of page.entries) {
       if (e.duplicate) continue;
       const isIcc = e.tag === ICC_TAG;
-      const keep = (RENDERING.has(e.tag) && !RESOLUTION.has(e.tag))
+      const keep = (RENDERING.has(e.tag) && !RESOLUTION.has(e.tag)
+          && renderingEntryOk(e.tag, e.type, e.count)
+          && !(e.tag === 347 && !e.broken && jpegTablesSuspicious(entryRaw(e))))
         || (isIcc && keepIcc && !e.broken
           && isIccProfile(entryRaw(e)));
       if (!keep) {
@@ -595,6 +678,17 @@ export function rebuildTiff(b: Uint8Array, keepIcc: boolean): Result<TiffRebuild
           if (off + len > b.byteLength) {
             return err('MALFORMED',
               `TIFF: ${kind} ${k} extent out of bounds; cannot rebuild faithfully`, off);
+          }
+          // A strip extent overlapping a metadata value / IFD / header
+          // would copy those bytes into the output as "pixels" and
+          // re-audit clean. Refuse rather than launder them.
+          const clash = w.segments.find((seg) =>
+            seg.classification !== 'image'
+            && off < seg.offset + seg.length && seg.offset < off + len);
+          if (clash) {
+            return err('MALFORMED',
+              `TIFF: ${kind} ${k} extent overlaps ${clash.kind} `
+              + `(${clash.classification}) at ${clash.offset}; cannot rebuild faithfully`, off);
           }
           blobs.push(b.subarray(off, off + len));
           blobKinds.push(kind);

@@ -118,15 +118,16 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       i += 2; sawEoi = true; break;
     }
     if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
-      // RST 只该出现在 scan 数据里。scan 外面冒出来一个，纯粹是
-      // 藏 bit 的，报出来、scrub 删掉。TEM 先不管它。
+      // RST 只该出现在 scan 数据里，TEM (FF01) 更是纯占位标记：
+      // 数量/位置就能编码数据。以前 TEM 当 image 留着、审计 0 分，
+      // scrub 原样保留——跟 scan 外 RST 一样报 + 删。
       const kind = m === 0x01 ? 'TEM' : 'RST';
       if (!pushSegment(segments, { offset: i, length: 2, kind, label: kind,
-        classification: kind === 'RST' ? 'metadata' : 'image' })) return tooMany();
-      if (kind === 'RST') {
-        addTag(sink, { key: 'RestartMarker', value: `RST${m - 0xd0} outside scan data`,
-          offset: i, length: 2 });
-      }
+        classification: 'metadata' })) return tooMany();
+      addTag(sink, { key: kind === 'TEM' ? 'UnknownMarkerTEM' : 'RestartMarker',
+        value: kind === 'TEM' ? 'TEM marker outside scan data'
+          : `RST${m - 0xd0} outside scan data`,
+        offset: i, length: 2 });
       i += 2; continue;
     }
     if (i + 4 > b.byteLength) return err('TRUNCATED', 'JPEG: truncated segment header', i);

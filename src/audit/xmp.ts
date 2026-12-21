@@ -71,8 +71,30 @@ function parseXmpAltitude(raw: string): number | null {
  * an unparseable coordinate keeps its raw value (the classifier treats
  * an unreadable coordinate claim as a leak, not as empty).
  */
+// XMP may be UTF-16 (the spec allows it; some writers emit it).
+// Latin-1 decoding that turns every keyword into N\0P\0S\0... and
+// the GPS regex never fires, so detect BOM / NUL pattern first.
+function decodePacket(data: Uint8Array): string {
+  const head = data.subarray(0, Math.min(data.byteLength, 256));
+  let encoding: string | null = null;
+  if (head[0] === 0xff && head[1] === 0xfe) encoding = 'utf-16le';
+  else if (head[0] === 0xfe && head[1] === 0xff) encoding = 'utf-16be';
+  else if (head.byteLength >= 16) {
+    let oddNul = 0; let evenNul = 0;
+    for (let i = 0; i < head.byteLength; i++) {
+      if (head[i] === 0) { if (i % 2) oddNul++; else evenNul++; }
+    }
+    if (oddNul > head.byteLength / 4 && evenNul === 0) encoding = 'utf-16le';
+    else if (evenNul > head.byteLength / 4 && oddNul === 0) encoding = 'utf-16be';
+  }
+  if (encoding) {
+    return new TextDecoder(encoding).decode(data.subarray(0, MAX_SCAN_BYTES));
+  }
+  return LATIN1.decode(data.subarray(0, MAX_SCAN_BYTES));
+}
+
 export function xmpTags(data: Uint8Array, offset: number, length: number): Tag[] {
-  const xml = LATIN1.decode(data.subarray(0, MAX_SCAN_BYTES));
+  const xml = decodePacket(data);
   if (!/GPS|OwnerName|c2pa|digitalSourceType|claim_generator|CreatorTool/i.test(xml)) return [];
   const tags: Tag[] = [];
   const seen = new Set<string>();

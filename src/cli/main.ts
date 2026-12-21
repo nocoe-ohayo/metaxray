@@ -8,6 +8,7 @@ import { runCli, collectImageFiles, type CliDeps } from './cli.js';
 
 const deps: CliDeps = {
   readFile: (path) => readFile(path),
+  fileSize: async (path) => (await stat(path)).size,
   // wx: 已存在就失败，绝不覆盖、也不顺着 symlink 写到别处去
   writeFile: (path, data) => writeFile(path, data, { flag: 'wx' }),
   ensureDir: async (path) => { await mkdir(path, { recursive: true }); },

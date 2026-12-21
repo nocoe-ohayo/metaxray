@@ -40,7 +40,8 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('IDAT')) out.push('PNG: no IDAT');
     if (!kinds.has('IEND')) out.push('PNG: no IEND');
   } else if (p.format === 'webp') {
-    if (!kinds.has('VP8') && !kinds.has('VP8L') && !kinds.has('ANMF')) {
+    if (!kinds.has('VP8') && !kinds.has('VP8L')
+        && !kinds.has('ANMF/VP8') && !kinds.has('ANMF/VP8L')) {
       out.push('WebP: no image chunk');
     }
   } else if (p.format === 'gif') {

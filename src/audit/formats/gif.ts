@@ -70,6 +70,13 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
       i += gctSize;
     }
   }
+  // LSD aspect-ratio byte (offset 12) is almost always 0; a nonzero
+  // value is a free byte riding the header, kept verbatim by scrub.
+  if (b[12] !== 0) {
+    addTag(sink, { key: 'ReservedBytesGif',
+      value: `logical screen aspect ratio byte ${b[12]}`,
+      offset: 12, length: 1 });
+  }
   let dimensions: ParsedMedia['dimensions'] =
     width > 0 && height > 0 ? { width, height } : undefined;
   let upper = maxDims(undefined, width, height);
@@ -139,6 +146,13 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
       const frameW = u16le(i + 5); const frameH = u16le(i + 7);
       upper = maxDims(upper, frameW, frameH);
       const imgPacked = b[i + 9]!;
+      // Image descriptor packed byte: LCT flag/interlace/sort/LCT
+      // size; bits 3-4 are reserved and must be 0.
+      if ((imgPacked & 0x18) !== 0) {
+        addTag(sink, { key: 'ReservedBytesGif',
+          value: `image descriptor reserved bits 0x${(imgPacked & 0x18).toString(16)}`,
+          offset: i + 9, length: 1 });
+      }
       const lctSize = (imgPacked & 0x80) !== 0 ? 3 * (1 << ((imgPacked & 0x07) + 1)) : 0;
       const dataStart = i + 10 + lctSize;
       if (dataStart >= b.byteLength) {
@@ -181,6 +195,13 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
         ...(icc ? { icc: true } : {}) });
 
     if (label === 0xf9) { // graphic control: delay/transparency/disposal
+      // Packed byte top 3 bits are reserved; canonical form alone
+      // used to keep them (and audit clean).
+      if (chain.first.byteLength >= 1 && (chain.first[0]! & 0xe0) !== 0) {
+        addTag(sink, { key: 'ReservedBytesGif',
+          value: `graphic control reserved bits 0x${(chain.first[0]! & 0xe0).toString(16)}`,
+          offset: i + 3, length: 1 });
+      }
       const canonical = chain.first.byteLength === 4 && chain.count === 1 && !chain.truncated;
       if (!push('GCE', 'graphic control extension',
         canonical ? 'structural' : 'metadata')) return tooMany(i);

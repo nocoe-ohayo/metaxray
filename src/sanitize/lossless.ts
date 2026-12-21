@@ -5,7 +5,8 @@ import { rstAnomalies } from '../audit/formats/jpeg.js';
 import { structuralDamage } from '../verify/verify.js';
 import { VP8X_FLAG, VP8X_RESERVED_FLAG_MASK } from '../audit/formats/webp.js';
 import { planIsobmffScrub } from '../audit/formats/isobmff.js';
-import { crc32 } from '../audit/formats/png.js';
+import { crc32, MAX_IDAT_CHECK_BYTES } from '../audit/formats/png.js';
+import { inflateZlibInfo } from '../audit/icc.js';
 import { rebuildTiff } from '../audit/formats/tiff.js';
 import type { Segment } from '../types.js';
 
@@ -236,7 +237,41 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
   }
   if (p.format === 'png') {
     const dropKinds = opts.keepIcc ? PNG_DROP_KEEP_ICC : PNG_DROP;
+    // IDAT tail trim: bytes after the zlib stream inside IDAT are a
+    // stash. When the stream verifies within the check cap, emit
+    // one canonical IDAT holding exactly the stream; otherwise keep
+    // chunks as-is (audit already flagged what it could prove).
+    let idatTrimmed: Uint8Array | null = null;
+    {
+      // Walk chunks directly: IDAT segments coalesce in the segment
+      // list, which would splice chunk headers into the stream.
+      const parts: Uint8Array[] = [];
+      for (let o = 8; o + 8 <= b.byteLength;) {
+        const len = new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0, false);
+        if (o + 12 + len > b.byteLength) break;
+        const type = String.fromCharCode(b[o + 4]!, b[o + 5]!, b[o + 6]!, b[o + 7]!);
+        if (type === 'IDAT') parts.push(b.subarray(o + 8, o + 8 + len));
+        o += 12 + len;
+        if (type === 'IEND') break;
+      }
+      if (parts.length > 0) {
+        const joined = concat(parts);
+        const info = inflateZlibInfo(joined, MAX_IDAT_CHECK_BYTES);
+        if (info && info.trailingBytes > 0) {
+          idatTrimmed = joined.subarray(0, joined.byteLength - info.trailingBytes);
+        }
+      }
+    }
+    let idatEmitted = false;
     for (const s of p.segments) {
+      if (s.kind === 'IDAT' && idatTrimmed) {
+        if (!idatEmitted) {
+          keep.push(pngChunk('IDAT', idatTrimmed));
+          idatEmitted = true;
+          removed.push('IDAT-tail');
+        }
+        continue;
+      }
       // Duplicate singleton: dropped outright, never rebuilt and
       // never kept via keepIcc — the first copy already stands.
       if (s.duplicate) { removed.push(s.kind); continue; }
@@ -250,7 +285,11 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
       if (s.classification === 'metadata'
           && (s.kind === 'IHDR' || s.kind === 'PLTE' || s.kind === 'IEND')) {
         const data = b.subarray(s.offset + 8, s.offset + s.length - 4);
-        const canonical = s.kind === 'IHDR' ? data.subarray(0, 13)
+        // Short IHDR is padded to the canonical 13 (was rebuilt
+        // short, so the output stayed malformed); long is truncated.
+        const canonical = s.kind === 'IHDR'
+          ? (data.byteLength >= 13 ? data.subarray(0, 13)
+            : concat([data, new Uint8Array(13 - data.byteLength)]))
           : s.kind === 'PLTE' ? data.subarray(0, Math.min(768, data.byteLength - (data.byteLength % 3)))
           : new Uint8Array(0);
         keep.push(pngChunk(s.kind, canonical));
@@ -286,6 +325,9 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     for (const r of plan.value.zeroRanges) {
       if (r.offset < out.byteLength) out.fill(0, r.offset, Math.min(out.byteLength, r.offset + r.length));
     }
+    for (const patch of plan.value.patches) {
+      if (patch.offset < out.byteLength) out[patch.offset] = patch.value;
+    }
     return ok({ bytes: out, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });
   }
@@ -304,16 +346,34 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // application/unknown extensions drop; ICC only with keepIcc and
     // a structurally valid profile.
     for (const s of p.segments) {
-      if (s.kind === 'HEADER' || s.kind === 'GCT' || s.kind === 'IMAGE'
-          || s.kind === 'NETSCAPE' || s.kind === 'TRAILER') {
+      if (s.kind === 'HEADER') {
+        const head = new Uint8Array(b.subarray(s.offset, s.offset + s.length));
+        if (head.byteLength > 12) head[12] = 0; // aspect-ratio stash byte
+        keep.push(head);
+        continue;
+      }
+      if (s.kind === 'IMAGE') {
+        // Clear image-descriptor reserved bits, keep the rest verbatim.
+        if (s.length > 9 && (b[s.offset + 9]! & 0x18) !== 0) {
+          const head = new Uint8Array(b.subarray(s.offset, s.offset + 10));
+          head[9] = head[9]! & ~0x18;
+          keep.push(concat([head, b.subarray(s.offset + 10, s.offset + s.length)]));
+        } else {
+          keep.push(b.subarray(s.offset, s.offset + s.length));
+        }
+        continue;
+      }
+      if (s.kind === 'GCT' || s.kind === 'NETSCAPE' || s.kind === 'TRAILER') {
         keep.push(b.subarray(s.offset, s.offset + s.length));
         continue;
       }
       if (s.kind === 'GCE') {
-        // Canonical 8-byte form; extra sub-blocks (a stash) are cut.
+        // Canonical 8-byte form; extra sub-blocks (a stash) are cut
+        // and reserved packed bits cleared.
         if (s.length >= 8 && b[s.offset + 2] === 4) {
-          keep.push(concat([b.subarray(s.offset, s.offset + 7),
-            new Uint8Array([0])]));
+          const head = new Uint8Array(b.subarray(s.offset, s.offset + 7));
+          head[3] = head[3]! & 0x1f;
+          keep.push(concat([head, new Uint8Array([0])]));
           if (s.classification === 'metadata') removed.push('GCE-extra');
         } else {
           removed.push(s.kind);
@@ -338,6 +398,17 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
   const dropKinds = opts.keepIcc ? WEBP_DROP_KEEP_ICC : WEBP_DROP;
   const chunks: Uint8Array[] = [];
   const segs = p.segments;
+  // Frames that will actually survive (image sub-chunk present):
+  // the VP8X animation flag / ANIM chunk must not outlive them.
+  let keptFrames = 0;
+  for (let idx = 0; idx < segs.length; idx++) {
+    const x = segs[idx]!;
+    if (x.kind !== 'ANMF' || x.duplicate || x.classification === 'metadata') continue;
+    for (let k = idx + 1; k < segs.length && segs[k]!.kind.startsWith('ANMF/'); k++) {
+      if ((segs[k]!.kind === 'ANMF/VP8' || segs[k]!.kind === 'ANMF/VP8L')
+          && !segs[k]!.duplicate) { keptFrames++; break; }
+    }
+  }
   for (let idx = 0; idx < segs.length; idx++) {
     const s = segs[idx]!;
     if (s.kind === 'RIFF' || s.classification === 'trailing') { if (s.classification === 'trailing') removed.push(s.kind); continue; }
@@ -346,8 +417,11 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     if (s.kind === 'ANMF') {
       if (s.classification === 'metadata') { removed.push(s.kind); continue; }
       // Rebuild the frame: 16-byte header + kept sub-chunks only.
-      const frameHeader = b.subarray(s.offset + 8, s.offset + 8 + 16);
+      // Reserved flag bits in the header are cleared.
+      const frameHeader = new Uint8Array(b.subarray(s.offset + 8, s.offset + 8 + 16));
+      frameHeader[15] = frameHeader[15]! & 0x03;
       const subs: Uint8Array[] = [];
+      let hasImageSub = false;
       for (let k = idx + 1; k < segs.length && segs[k]!.kind.startsWith('ANMF/'); k++) {
         const sub = segs[k]!;
         const subKind = sub.kind.slice(5);
@@ -357,21 +431,28 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
             && !(opts.keepIcc && subKind === 'ICCP' && sub.icc)
             && !(keepProvenance && sub.provenance));
         if (dropSub) { removed.push(sub.kind); continue; }
+        if (subKind === 'VP8' || subKind === 'VP8L') hasImageSub = true;
         subs.push(cleanWebpChunk(b, sub));
       }
+      if (!hasImageSub) { removed.push(s.kind); continue; }
       chunks.push(riffChunk('ANMF', concat([frameHeader, ...subs])));
       continue;
     }
     if (s.kind === 'VP8X' || s.kind === 'ANIM') {
-      // Canonical length only; clear flags for dropped chunk types.
+      if (s.kind === 'ANIM' && keptFrames === 0) { removed.push(s.kind); continue; }
+      // Canonical length only (short payloads padded, was rebuilt
+      // short and stayed malformed); clear flags for dropped types.
       const want = s.kind === 'VP8X' ? 10 : 6;
-      const data = new Uint8Array(b.subarray(s.offset + 8, s.offset + 8 + Math.min(want, s.length - 8)));
+      const data = new Uint8Array(want);
+      data.set(b.subarray(s.offset + 8,
+        s.offset + 8 + Math.min(want, Math.max(0, s.length - 8))));
       if (s.kind === 'VP8X' && data.byteLength >= 1) {
         let flags = data[0]!;
         flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP & ~VP8X_RESERVED_FLAG_MASK;
         // ICC flag 只在真 ICC 真留下了才留，假 ICCP 被删 flag 也清
         const iccKept = opts.keepIcc && segs.some((x) => x.kind === 'ICCP' && x.icc);
         if (!iccKept) flags &= ~VP8X_FLAG.ICC;
+        if (keptFrames === 0) flags &= ~VP8X_FLAG.ANIM;
         data[0] = flags;
         // Reserved payload bytes 1-3 must be zero.
         for (let k = 1; k < Math.min(4, data.byteLength); k++) data[k] = 0;

@@ -47,4 +47,3 @@ exit 1 = found something bad. exit 2 = file broken or you type wrong.
 
 no runtime deps. 50MB limit. bigger than that, no.
 
-ps nachoneko wallpaper photo also leak gps lol. check yours.

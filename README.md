@@ -16,7 +16,7 @@ carries, strips it, and proves it's gone — without uploading a single byte.**
 No install, no file needed: the demo link loads a synthetic photo with
 fake GPS/serial/XMP and runs the full audit → scrub → re-audit loop.
 Or grab the **single-file build** (`npm run single` → `dist/metaxray.html`,
-~83 KiB uncompressed, ~29 KiB gzipped) and double-click it — works offline. (Its CSP is slightly weaker
+~104 KiB uncompressed, ~36 KiB gzipped) and double-click it — works offline. (Its CSP is slightly weaker
 than the hosted build: inlining the script requires
 `script-src 'unsafe-inline'`; `connect-src 'none'` is unchanged, so the
 zero-upload guarantee is the same.)
@@ -42,7 +42,9 @@ your before/after:
 
 ![MetaXray demo: 100/100 before, GPS/XMP/trailing findings, byte coverage](docs/demo-screenshot.png)
 
-Formats: **JPEG · PNG · WebP · HEIC/HEIF**, single file or batch.
+Formats: **JPEG · PNG · WebP · HEIC · AVIF** (AVIF is recognised by its
+ftyp brands and exported as `.avif`, never mislabelled HEIC), single
+file or batch — in the browser, or from the terminal with the CLI.
 Full threat model (A1–A4), invariants (I1–I3), and honest non-goals:
 [`SPEC.md`](SPEC.md). Launch copy drafts live in [`docs/promo/`](docs/promo/).
 
@@ -69,9 +71,27 @@ scrubs it, then re-audits the output with the same engine so the claim
   Declared dimensions over 40 MP are refused *before* decoding (each
   live RGBA buffer is 4 bytes/pixel and several are alive at once);
   the decoded bitmap is re-checked in case the header understated it.
-- **HEIC/HEIF**: ISO-BMFF box walker — Exif/XMP items located via
+- **HEIC/AVIF**: ISO-BMFF box walker — Exif/XMP items located via
   meta/iinf+iloc, udta ©xyz GPS, mvhd timestamps, colr ICC, trailing bytes.
   Lossless scrub zeroes metadata payloads in place (iloc offsets preserved).
+  Brand decides the format: `avif`/`avis` (or codec-neutral `mif1` with an
+  AVIF compatible brand / `av01` item) is AVIF; HEVC brands are HEIC.
+- **C2PA / AI provenance — see it and decide**: Content Credentials
+  manifests (JPEG APP11 JUMBF, PNG `caBX`, HEIF/AVIF C2PA uuid box,
+  XMP digitalSourceType) and AI generation parameters (Stable Diffusion
+  `parameters`, ComfyUI `prompt`/`workflow`, NovelAI, InvokeAI) get their
+  own findings (`META-C2PA-011` / `META-AI-012`) with the prompt/generator
+  previewed. Provenance is evidence about origin, not a leak, so Mode A
+  **keeps dedicated provenance carriers by default** — stripping them is
+  an explicit checkbox / `--strip-provenance` choice. (Provenance inside
+  XMP/EXIF packets is removed with those packets; keeping the packet
+  would keep any GPS in it. Mode B re-encode always drops provenance,
+  and says so.)
+- **Plain-language summary**: every audit opens with a one-sentence
+  verdict ("Don't share this yet — it gives away more than the picture"),
+  what a stranger would learn in plain words, and a preview of the actual
+  values (coordinates, device, prompt) — above the findings table, in
+  the UI, the HTML report and the CLI.
 - **Batch**: drop multiple files; bounded-concurrency Mode A audit +
   scrub + re-audit with per-file errors, a summary, and a download
   button per sanitized file. (Mode B re-encode is single-file only;
@@ -94,7 +114,9 @@ scrubs it, then re-audits the output with the same engine so the claim
 | `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; "Keep ICC" checkbox to retain) |
 | `META-TRAIL-008` | HIGH | bytes appended after EOI / IEND / RIFF / last box |
 | `META-TEXT-009` | MEDIUM | comments, free text (any unclassified text key), unknown ancillary/APPn/chunks/boxes/items, padding boxes, duplicate singleton chunks (2nd IHDR/PLTE/gAMA/VP8X/ANIM…), nonzero WebP pad/reserved bytes, pHYs (LOW) |
-| `META-UNACCOUNTED-010` | HIGH | nonzero bytes no segment/chunk/box/item extent explains (HEIC `mdat` gaps, container leftovers, marker fill) |
+| `META-UNACCOUNTED-010` | HIGH | nonzero bytes no segment/chunk/box/item extent explains (HEIC/AVIF `mdat` gaps, container leftovers, marker fill) |
+| `META-C2PA-011` | MEDIUM | C2PA Content Credentials manifest (APP11 JUMBF, PNG `caBX`, HEIF/AVIF uuid box) — kept by default, your call to strip |
+| `META-AI-012` | MEDIUM | AI generation info: SD/ComfyUI/NovelAI/InvokeAI prompt+parameters, IPTC `trainedAlgorithmicMedia` disclosure — kept by default, your call to strip |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`. Unknown metadata
 carriers are guilty until proven innocent: if MetaXray cannot prove a
@@ -124,12 +146,14 @@ segment/chunk/box is rendering data, it reports and removes it.
 ## Architecture
 
 ```text
-src/audit/      offset-aware JPEG/PNG/WebP/HEIC scanners, bounded EXIF
+src/audit/      offset-aware JPEG/PNG/WebP/HEIC/AVIF scanners, bounded EXIF,
+                C2PA/AI provenance scanner
                 parser, deterministic classifier, SHA-256 audit report
 src/sanitize/   Mode A byte-level scrub · Mode B canvas re-encode + PSNR
 src/verify/     closed-loop re-audit with the same engine (invariant I2)
 src/batch/      bounded-concurrency multi-file audit/scrub/verify
-src/report/     standalone script-free HTML report export
+src/report/     plain-language summary, standalone script-free HTML report
+src/cli/        Node CLI (npx metaxray) on the same engine, CI exit codes
 src/fixtures/   in-memory synthetic samples (fake GPS/serial/XMP, no PII)
 tests/          vitest unit suite + Playwright zero-exfiltration e2e
 ```
@@ -145,7 +169,7 @@ npm test           # unit tests (vitest)
 npm run typecheck  # tsc strict
 npm run check      # typecheck + unit + production build
 npm run bench      # synthetic-corpus benchmark
-npm run single     # one self-contained dist/metaxray.html (~83 KiB uncompressed)
+npm run single     # one self-contained dist/metaxray.html (~104 KiB uncompressed)
 npm run demo       # build + open the ?demo=1 auto-run sample
 npx playwright install --only-shell chromium   # one-time, for e2e
 npm run test:e2e   # zero-exfiltration e2e against the production build
@@ -153,6 +177,24 @@ npm run test:e2e   # zero-exfiltration e2e against the production build
 
 Drop a file, paste from clipboard, or click **Load synthetic sample** —
 an in-memory JPEG with fake GPS/serial/XMP/trailing payload, no real PII.
+
+## CLI
+
+The same engine in your terminal / CI (zero upload, zero dependencies):
+
+```sh
+npx metaxray photo.avif                    # plain-language verdict + findings
+npx metaxray --json assets/                # machine-readable report
+npx metaxray --scrub --out-dir clean/ *.jpg  # sanitized copies + re-audit
+npx metaxray --scrub --strip-provenance ai.png  # also drop C2PA/AI info
+```
+
+Exit codes: `0` within thresholds, `1` a finding at/above `--fail-on`
+(default `high`; also `--max-score`), `2` usage/IO/parse error. With
+`--scrub` the exit code judges the scrubbed output, so
+`npx metaxray --scrub --fail-on medium assets/` is a CI gate that fails
+if anything medium-or-worse survives scrubbing. From a checkout:
+`npm run cli -- photo.jpg`.
 
 ## Guarantees & limits
 

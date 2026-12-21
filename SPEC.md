@@ -52,7 +52,11 @@ and sanitization workbench. TypeScript strict mode, browser runtime
    items, udta ©xyz/©day, uuid boxes, mvhd/tkhd/mdhd timestamps.
 2. **Policy-dependent** — ICC profiles (dropping may shift colors; opt-in
    keep), Orientation (Mode A warns; Mode B bakes rotation into pixels),
-   DPI/resolution tags.
+   DPI/resolution tags, and C2PA / AI-generation provenance (evidence
+   about origin: reported under META-C2PA-011 / META-AI-012, dedicated
+   carriers kept by default, stripped only on explicit user choice;
+   provenance inside XMP/EXIF packets is removed with the packet, and
+   Mode B re-encode drops it with a warning).
 3. **Out of scope** — pixel-domain steganography, PRNU, quantization-table
    fingerprints (lossless mode), dimensions/aspect, invisible watermarks,
    visual content, OS/filesystem metadata. MetaXray makes **no** claim
@@ -115,6 +119,15 @@ between known structures, nothing more.
   fixed forms exactly or are rebuilt canonical.
 - **Batch**: `processBatch()` audits/scrubs/verifies many files with bounded
   concurrency; per-file structured errors, order preserved, summary counts.
+- **CLI**: `npx metaxray` (`src/cli/`, plain tsc emit, zero runtime
+  dependencies) scans files/directories with the same engine, prints the
+  plain-language summary, optionally `--scrub`s to an output directory,
+  and exits 0/1/2 for CI (`--fail-on`, `--max-score`; scrubbed output is
+  what gets judged). `--json` emits the full report plus summary.
+- **Plain-language summary**: `summarizeReport()` turns findings into a
+  one-sentence verdict (clean / choice / caution / danger), plain lines
+  about what a stranger would learn, and a preview of actual values;
+  rendered in the UI, HTML report and CLI above the findings table.
 - **HTML report**: `renderHtmlReport()` / `renderBatchHtmlReport()` emit a
   standalone, script-free, CSP-locked HTML receipt; all file-derived text
   is HTML-escaped (metadata previews are attacker-controlled).
@@ -126,13 +139,18 @@ between known structures, nothing more.
 
 ## Non-goals / known limits
 
-- HEIC/HEIF/AVIF brands are parsed via the ISO-BMFF box walker
-  (`src/audit/formats/isobmff.ts`); other ISO-BMFF brands (mp4/mov video,
-  audio) are rejected, not guessed. Multi-extent HEIF items are scrubbed
+- HEIC and AVIF are distinct formats over one ISO-BMFF box walker
+  (`src/audit/formats/isobmff.ts`): `avif`/`avis`/MA1A/MA1B brands are
+  AVIF, HEVC brands are HEIC, and codec-neutral `mif1`/`mif2`/`msf1`/
+  `miaf` majors are decided by compatible brands, then by image item
+  type (`av01` vs `hvc1`). AVIF audits, downloads (`.avif`,
+  `image/avif`) and CLI output never use the HEIC name. Other ISO-BMFF
+  brands (mp4/mov video, audio) are rejected, not guessed. Multi-extent HEIF items are scrubbed
   but their content is not parsed. ISO-BMFF has no EOF marker, so appended
   payload after ftyp+mdat is reported as trailing bytes (a truncated final
   box looks identical; both are flagged).
-- HEIC Mode B depends on browser HEIC decode support; Mode A always works.
+- HEIC/AVIF Mode B depends on browser decode support (output is JPEG);
+  Mode A always works and preserves the format.
 - Mode A cannot fix orientation; it warns instead of silently rotating.
 - Unknown carriers are guilty until proven innocent: unknown PNG
   ancillary/critical chunks, spec-length-violating rendering ancillaries,

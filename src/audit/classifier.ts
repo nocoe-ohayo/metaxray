@@ -2,6 +2,12 @@ import type { Finding, RuleId, Severity, Tag } from '../types.js';
 import { previewText, MAX_FINDINGS } from '../types.js';
 
 const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation: string }> = [
+  // Provenance first: a C2PA manifest / AI parameter block is evidence
+  // about origin, not a location leak. MEDIUM so it is impossible to
+  // miss, and the remediation is a choice, not an order — Mode A keeps
+  // dedicated provenance carriers unless the user opts to strip them.
+  { re: /^C2PAManifest$/, ruleId: 'META-C2PA-011', severity: 'MEDIUM', remediation: 'Your choice: keep Content Credentials (default) or strip provenance to remove them' },
+  { re: /^AIGenerationParams$/, ruleId: 'META-AI-012', severity: 'MEDIUM', remediation: 'Your choice: keep AI generation info (default) or strip provenance to remove prompt/parameters' },
   // GPS tags never reach this table: classifyTags folds every GPS field
   // (EXIF GPS IFD, XMP GPS, GPS text/©xyz) into ONE aggregated finding
   // whose severity depends on whether real coordinates are present.

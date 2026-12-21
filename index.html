@@ -22,14 +22,15 @@
 </header>
 <main>
   <section id="drop" tabindex="0">
-    <p>Drop JPEG / PNG / WebP / HEIC files here (multiple = batch), paste (Ctrl+V), or</p>
-    <input type="file" id="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" />
+    <p>Drop JPEG / PNG / WebP / HEIC / AVIF files here (multiple = batch), paste (Ctrl+V), or</p>
+    <input type="file" id="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,.heic,.heif,.avif" />
     <button id="sample">Load synthetic sample (fake GPS)</button>
   </section>
   <section id="controls" hidden>
     <label><input type="radio" name="mode" value="lossless" checked /> Mode A — Lossless scrub</label>
     <label><input type="radio" name="mode" value="transcode" /> Mode B — Re-encode</label>
     <label title="Mode A only: keep the ICC colour profile (colours stay exact; the profile itself is retained)"><input type="checkbox" id="keep-icc" /> Keep ICC profile</label>
+    <label title="C2PA Content Credentials and AI prompt/parameters are proof of origin, not a leak: they are kept unless you uncheck this. Provenance inside XMP/EXIF packets is removed with those packets either way. Mode B re-encode always drops them."><input type="checkbox" id="keep-provenance" checked /> Keep C2PA / AI generation info (you decide)</label>
     <button id="sanitize">Sanitize &amp; re-audit</button>
     <button id="export-img" disabled>Export sanitized image</button>
     <button id="export-json" disabled title="Contains original metadata values — do not share publicly">Export JSON receipt</button>

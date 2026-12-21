@@ -3,6 +3,10 @@ import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
+import {
+  scanProvenance, provenanceTagKey, provenanceTagValue,
+  type ProvenanceHit,
+} from '../provenance.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 // Slicing-by-8 CRC32: IDAT is most of a real PNG and every chunk is
@@ -41,7 +45,7 @@ export function crc32(b: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 export const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const META = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'iCCP', 'pHYs']);
+const META = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'iCCP', 'pHYs', 'caBX']);
 // Ancillary chunks that affect rendering and carry no user metadata; APNG
 // animation chunks included. Any *other* ancillary chunk (private/unknown
 // ones included) is treated as a metadata carrier: it can hold arbitrary
@@ -71,7 +75,7 @@ const KNOWN_CRITICAL = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
 // and the text chunks repeat legitimately, so they are not here.
 const SINGLETON = new Set([
   'IHDR', 'PLTE', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD',
-  'hIST', 'acTL', 'iCCP', 'eXIf', 'tIME', 'pHYs',
+  'hIST', 'acTL', 'iCCP', 'eXIf', 'tIME', 'pHYs', 'caBX',
 ]);
 const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && type.charCodeAt(0) <= 0x7a;
 
@@ -120,9 +124,37 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     const duplicate = SINGLETON.has(type) && seenSingleton.has(type);
     if (SINGLETON.has(type)) seenSingleton.add(type);
     if (duplicate) warnings.push(`PNG: duplicate ${type} chunk at ${i}; only the first is kept`);
+    // Provenance carriers: caBX is PNG's C2PA box; parameters/prompt/
+    // workflow text chunks are where SD/ComfyUI/NovelAI write their
+    // generation recipe. Dedicated carriers are kept by default.
+    let provHits: ProvenanceHit[] = [];
+    let dedicatedProv = false;
+    if (type === 'caBX') {
+      provHits = scanProvenance(data, { dedicated: true });
+      dedicatedProv = provHits.length > 0;
+    } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
+      const nul = data.indexOf(0);
+      const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
+      if (!/xmp/i.test(key)) {
+        let valOff = nul > 0 ? nul + 1 : 0;
+        if (type === 'iTXt' && nul > 0) {
+          const langEnd = data.indexOf(0, nul + 3);
+          const transEnd = langEnd >= 0 ? data.indexOf(0, langEnd + 1) : -1;
+          if (transEnd >= 0) valOff = transEnd + 1;
+        }
+        // zTXt value is zlib-compressed and never inflated in audit;
+        // the key alone (parameters/prompt/...) still identifies it.
+        provHits = scanProvenance(data.subarray(valOff), { key });
+        dedicatedProv = provHits.length > 0;
+      }
+    } else if (type === 'eXIf' || unknownAncillary || unknownCritical) {
+      provHits = scanProvenance(data);
+      dedicatedProv = provHits.length > 0 && type !== 'eXIf';
+    }
     if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
       classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate ? 'metadata' : 'image',
-      preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}) })) {
+      preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}),
+      ...(dedicatedProv ? { provenance: true } : {}) })) {
       return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
     }
     // Only the first IHDR describes the image. Letting a second one
@@ -131,10 +163,24 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     if (type === 'IHDR' && !duplicate && len >= 10) colourType = data[9]!;
     if (duplicate && !META.has(type)) {
       addTag(sink, { key: `DuplicateChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    } else if (provHits.length > 0 && type !== 'eXIf'
+        && (unknownCritical || unknownAncillary || type === 'caBX'
+          || type === 'tEXt' || type === 'iTXt' || type === 'zTXt')) {
+      // Reported under its own rule, not double-counted as generic
+      // unknown/text. (Duplicate caBX still lands here: the finding
+      // is real, scrub drops the duplicate and keeps the first.)
+      for (const hit of provHits) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 12 + len });
+      }
     } else if (unknownCritical || badCriticalLength) {
       addTag(sink, { key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (unknownAncillary) {
       addTag(sink, { key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    } else if (type === 'caBX') {
+      // A caBX that is not recognisable C2PA is still a carrier.
+      if (data.some((x) => x !== 0)) {
+        addTag(sink, { key: 'UnknownChunkcaBX', value: bytesPreview(data, 120), offset: i, length: 12 + len });
+      }
     } else if (type === 'tEXt' || type === 'iTXt') {
       const nul = data.indexOf(0);
       const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
@@ -156,6 +202,9 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       addTag(sink, { key, value: `<zlib-compressed, ${len} bytes; not inflated during audit>`, offset: i, length: 12 + len });
     } else if (type === 'eXIf') {
       const r = parseExif(data, i + 8); addTags(sink, r.tags); warnings.push(...r.warnings);
+      for (const hit of provHits) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 12 + len });
+      }
       if (r.tags.length === 0) addTag(sink, { key: 'MakerNote', value: `malformed EXIF: ${bytesPreview(data, 80)}`, offset: i, length: 12 + len });
     } else if (type === 'iCCP') {
       addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });

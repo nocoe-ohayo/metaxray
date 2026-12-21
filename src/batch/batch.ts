@@ -12,6 +12,8 @@ export interface BatchOptions {
   /** 'audit' = report only; 'lossless' = audit + Mode A scrub + verify. */
   mode?: 'audit' | 'lossless';
   keepIcc?: boolean;
+  /** Keep dedicated C2PA/AI provenance carriers (default true). */
+  keepProvenance?: boolean;
   /** Max files processed at once (default 4, clamped 1..16). */
   concurrency?: number;
   onProgress?: (done: number, total: number, name: string) => void;
@@ -52,7 +54,10 @@ async function processOne(input: BatchInput, opts: BatchOptions): Promise<BatchI
   if ((opts.mode ?? 'lossless') === 'audit') {
     return { name: input.name, ok: true, report: before.value };
   }
-  const scrubbed = sanitizeLossless(input.bytes, { keepIcc: opts.keepIcc ?? false });
+  const scrubbed = sanitizeLossless(input.bytes, {
+    keepIcc: opts.keepIcc ?? false,
+    keepProvenance: opts.keepProvenance ?? true,
+  });
   if (!scrubbed.ok) return { name: input.name, ok: false, report: before.value, error: scrubbed.error };
   const receipt = await verify(before.value, scrubbed.value.bytes);
   if (!receipt.ok) return { name: input.name, ok: false, report: before.value, error: receipt.error };

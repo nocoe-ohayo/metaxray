@@ -3,6 +3,9 @@ import { ok, err, bytesPreview, pushSegment, newTagSink, addTag, addTags, finish
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
+import {
+  scanProvenance, provenanceTagKey, provenanceTagValue,
+} from '../provenance.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
@@ -161,8 +164,17 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       || (m === 0xdf && payload.byteLength !== 1)
       || ((m === 0xdd || m === 0xdc) && payload.byteLength !== 2);
     const meta = (isApp && !jfifClean && !adobeClean) || m === 0xfe || unknown || badForm;
+    // Provenance: APP11 is the C2PA/JUMBF carrier in JPEG, COM is
+    // where SD parameter blocks ride. Both are dedicated carriers
+    // (kept by default, user's call); XMP-embedded provenance is
+    // extracted by xmpTags and rides out with the packet.
+    const isXmpSeg = m === 0xe1 && (includesAscii(payload, 'xap/1.0', 32)
+      || startsWithAscii(payload, 'http://ns.adobe.com/xmp/extension/'));
+    const provHits = isXmpSeg ? [] : scanProvenance(payload, { dedicated: m === 0xeb });
+    const dedicatedProv = provHits.length > 0 && (m === 0xeb || m === 0xfe);
     if (!pushSegment(segments, { offset: i, length: 2 + len, kind, label: kind,
-      classification: meta ? 'metadata' : 'image', preview: bytesPreview(payload) })) return tooMany();
+      classification: meta ? 'metadata' : 'image', preview: bytesPreview(payload),
+      ...(dedicatedProv ? { provenance: true } : {}) })) return tooMany();
     if (unknown) {
       addTag(sink, { key: `UnknownMarker${kind}`, value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (badForm) {
@@ -190,9 +202,16 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     } else if (m === 0xed) {
       addTag(sink, { key: 'IPTC', value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (m === 0xfe) {
-      addTag(sink, { key: 'Comment', value: bytesPreview(payload, 120), offset: i, length: 2 + len });
-    } else if (meta) {
+      // An AI parameter block in COM is reported as provenance, not
+      // double-counted as a generic comment.
+      if (provHits.length === 0) {
+        addTag(sink, { key: 'Comment', value: bytesPreview(payload, 120), offset: i, length: 2 + len });
+      }
+    } else if (meta && provHits.length === 0) {
       addTag(sink, { key: `AppSegment${kind}`, value: bytesPreview(payload, 120), offset: i, length: 2 + len });
+    }
+    for (const hit of provHits) {
+      addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 2 + len });
     }
     i += 2 + len;
   }

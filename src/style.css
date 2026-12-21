@@ -16,3 +16,12 @@ td, th { border:1px solid #2a3242; padding:6px 8px; text-align:left; word-break:
 .bar .structural { background:#484f58; } .bar .trailing { background:#bc8cff; }
 pre { background:var(--panel); padding:12px; overflow:auto; border-radius:8px; font-size:12px; }
 .warn { color:var(--med); }
+
+.summary { border:1px solid #2a3242; border-left:6px solid var(--muted); border-radius:8px; padding:12px 16px; margin:12px 0; background:var(--panel); }
+.summary-danger { border-left-color:var(--high); } .summary-caution { border-left-color:var(--med); }
+.summary-choice { border-left-color:#bc8cff; } .summary-clean { border-left-color:var(--accent); }
+.summary .headline { font-size:17px; font-weight:bold; margin:0 0 4px; }
+.summary .fileline { color:var(--muted); margin:0 0 8px; }
+.summary ul { margin:8px 0; padding-left:20px; }
+.summary .preview { display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; margin:10px 0 2px; }
+.summary .preview dt { color:var(--muted); } .summary .preview dd { margin:0; word-break:break-all; }

@@ -1,0 +1,338 @@
+import { audit } from '../audit/index.js';
+import { sanitizeLossless } from '../sanitize/lossless.js';
+import { verify } from '../verify/verify.js';
+import { summarizeReport, type PlainSummary } from '../report/summary.js';
+import {
+  formatExtension, type AuditReport, type Finding, type Severity,
+} from '../types.js';
+
+// MetaXray CLI: the same audit/scrub engine as the web workbench, for
+// terminals and CI. Local files only, zero upload, zero dependencies.
+//
+//   npx metaxray photo.jpg                 # scan, plain-language verdict
+//   npx metaxray --json assets/            # machine-readable, for CI
+//   npx metaxray --scrub --out-dir clean/ photo.avif
+//
+// Exit codes (CI contract):
+//   0  no finding at/above --fail-on (default: high) and score within
+//      --max-score when given
+//   1  threshold exceeded (with --scrub: judged on the scrubbed output)
+//   2  usage error, unreadable file, or unparseable image
+//
+// C2PA / AI provenance is kept by --scrub unless --strip-provenance is
+// given: it is evidence about origin, so removing it is an explicit
+// choice, never the default.
+
+export const VERSION = '0.3.0';
+
+export type FailOn = 'high' | 'medium' | 'low' | 'never';
+
+export interface CliOptions {
+  files: string[];
+  json: boolean;
+  failOn: FailOn;
+  maxScore?: number;
+  scrub: boolean;
+  outDir?: string;
+  keepIcc: boolean;
+  stripProvenance: boolean;
+  quiet: boolean;
+}
+
+export interface CliDeps {
+  readFile(path: string): Promise<Uint8Array>;
+  writeFile(path: string, data: Uint8Array): Promise<void>;
+  ensureDir(path: string): Promise<void>;
+  isDirectory(path: string): Promise<boolean>;
+  /** Recursive image-file listing for a directory argument. */
+  listFiles(dir: string): Promise<string[]>;
+  stdout(text: string): void;
+  stderr(text: string): void;
+}
+
+export const HELP = `metaxray ${VERSION} — see what your photo carries, scrub it locally, prove it is gone.
+Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF.
+
+Usage:
+  metaxray [scan] <file-or-dir...> [options]
+  npx metaxray photo.jpg
+  npx metaxray --json assets/                 # CI-friendly report
+  npx metaxray --scrub --out-dir clean/ *.jpg # write sanitized copies
+
+Options:
+  --json                  JSON report (contains metadata values — do not post publicly)
+  --fail-on <level>       exit 1 when a finding is at/above: high (default), medium, low, never
+  --max-score <0-100>     exit 1 when the residual score exceeds this
+  --scrub                 also write Mode A sanitized copies and re-audit them
+  --out-dir <dir>         scrub output directory (default: metaxray-sanitized)
+  --keep-icc              keep the ICC colour profile when scrubbing
+  --strip-provenance      remove C2PA Content Credentials / AI prompt+parameters
+                          (kept by default — provenance is your call)
+  -q, --quiet             one line per file
+  -h, --help              this help
+  -v, --version           version
+
+Exit codes: 0 = within thresholds, 1 = threshold exceeded, 2 = usage/IO/parse error.
+With --scrub the exit code judges the scrubbed output, not the original.
+`;
+
+const SEV_RANK: Record<Severity, number> = { HIGH: 3, MEDIUM: 2, LOW: 1 };
+const FAIL_RANK: Record<FailOn, number> = { high: 3, medium: 2, low: 1, never: 99 };
+
+export function exceedsThreshold(
+  findings: Finding[], score: number, failOn: FailOn, maxScore?: number,
+): boolean {
+  if (maxScore !== undefined && score > maxScore) return true;
+  return findings.some((f) => SEV_RANK[f.severity] >= FAIL_RANK[failOn]);
+}
+
+export function parseArgs(argv: string[]):
+  | { ok: true; options: CliOptions }
+  | { ok: false; error: string }
+  | { ok: true; help: true }
+  | { ok: true; version: true } {
+  const options: CliOptions = {
+    files: [], json: false, failOn: 'high', scrub: false,
+    keepIcc: false, stripProvenance: false, quiet: false,
+  };
+  const args = [...argv];
+  if (args[0] === 'scan') args.shift();
+  let onlyFiles = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (onlyFiles || !arg.startsWith('-') || arg === '-') {
+      options.files.push(arg);
+      continue;
+    }
+    const [flag, inline] = arg.includes('=')
+      ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('='))] as const
+      : [arg, undefined] as const;
+    const value = (): string | null => {
+      if (inline !== undefined) return inline.slice(1);
+      const next = args[i + 1];
+      if (next === undefined) return null;
+      i++;
+      return next;
+    };
+    switch (flag) {
+      case '--': onlyFiles = true; break;
+      case '-h': case '--help': return { ok: true, help: true };
+      case '-v': case '--version': return { ok: true, version: true };
+      case '--json': options.json = true; break;
+      case '--scrub': options.scrub = true; break;
+      case '--keep-icc': options.keepIcc = true; break;
+      case '--strip-provenance': options.stripProvenance = true; break;
+      case '--keep-provenance': options.stripProvenance = false; break;
+      case '-q': case '--quiet': options.quiet = true; break;
+      case '--fail-on': {
+        const v = value()?.toLowerCase();
+        if (v !== 'high' && v !== 'medium' && v !== 'low' && v !== 'never') {
+          return { ok: false, error: '--fail-on needs one of: high, medium, low, never' };
+        }
+        options.failOn = v;
+        break;
+      }
+      case '--max-score': {
+        const v = Number(value());
+        if (!Number.isFinite(v) || v < 0 || v > 100) {
+          return { ok: false, error: '--max-score needs a number between 0 and 100' };
+        }
+        options.maxScore = v;
+        break;
+      }
+      case '--out-dir': {
+        const v = value();
+        if (!v) return { ok: false, error: '--out-dir needs a directory path' };
+        options.outDir = v;
+        options.scrub = true;
+        break;
+      }
+      default:
+        return { ok: false, error: `unknown option: ${flag}` };
+    }
+  }
+  if (options.files.length === 0) {
+    return { ok: false, error: 'no files given' };
+  }
+  return { ok: true, options };
+}
+
+interface FileResult {
+  file: string;
+  ok: boolean;
+  report?: AuditReport;
+  summary?: PlainSummary;
+  scrub?: {
+    output: string;
+    removedSegments: string[];
+    warnings: string[];
+    postScrubScore: number;
+    retainedFindings: Finding[];
+    highRiskCleared: boolean;
+  };
+  error?: { code: string; message: string };
+}
+
+const MAX_CLI_FILES = 1000;
+const baseName = (path: string): string =>
+  path.split(/[\\/]/).pop() ?? path;
+const joinPath = (dir: string, name: string): string =>
+  dir.endsWith('/') || dir.endsWith('\\') ? `${dir}${name}` : `${dir}/${name}`;
+
+async function processFile(
+  file: string, options: CliOptions, deps: CliDeps,
+): Promise<FileResult> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await deps.readFile(file);
+  } catch (e) {
+    return { file, ok: false, error: { code: 'IO', message: e instanceof Error ? e.message : String(e) } };
+  }
+  const audited = await audit(bytes);
+  if (!audited.ok) return { file, ok: false, error: audited.error };
+  const report = audited.value;
+  const result: FileResult = { file, ok: true, report, summary: summarizeReport(report) };
+  if (!options.scrub) return result;
+
+  const scrubbed = sanitizeLossless(bytes, {
+    keepIcc: options.keepIcc,
+    keepProvenance: !options.stripProvenance,
+  });
+  if (!scrubbed.ok) return { ...result, ok: false, error: scrubbed.error };
+  const receipt = await verify(report, scrubbed.value.bytes);
+  if (!receipt.ok) return { ...result, ok: false, error: receipt.error };
+  const outDir = options.outDir ?? 'metaxray-sanitized';
+  const stem = baseName(file).replace(/\.[^.]*$/, '') || 'sanitized';
+  // Extension follows the actual format: AVIF in -> .avif out.
+  const output = joinPath(outDir, `${stem}.sanitized.${formatExtension(report.format)}`);
+  try {
+    await deps.ensureDir(outDir);
+    await deps.writeFile(output, scrubbed.value.bytes);
+  } catch (e) {
+    return { ...result, ok: false, error: { code: 'IO', message: e instanceof Error ? e.message : String(e) } };
+  }
+  result.scrub = {
+    output,
+    removedSegments: scrubbed.value.removedSegments,
+    warnings: scrubbed.value.warnings,
+    postScrubScore: receipt.value.post_scrub_residual_score,
+    retainedFindings: receipt.value.retained_findings,
+    highRiskCleared: receipt.value.high_risk_cleared,
+  };
+  return result;
+}
+
+function renderText(results: FileResult[], options: CliOptions): string {
+  const out: string[] = [];
+  for (const r of results) {
+    if (!r.ok || !r.report || !r.summary) {
+      out.push(`${r.file}: ERROR ${r.error?.code ?? ''} ${r.error?.message ?? 'unknown error'}`);
+      continue;
+    }
+    const effective = r.scrub
+      ? { findings: r.scrub.retainedFindings, score: r.scrub.postScrubScore }
+      : { findings: r.report.findings, score: r.report.residual_score };
+    const failed = exceedsThreshold(
+      effective.findings, effective.score, options.failOn, options.maxScore);
+    out.push(`${failed ? 'FAIL' : 'ok  '} ${r.file} — ${r.summary.headline}`);
+    out.push(`     ${r.summary.fileLine} · residual score ${r.report.residual_score}/100`
+      + (r.scrub ? ` -> ${r.scrub.postScrubScore}/100 after scrub` : ''));
+    if (options.quiet) continue;
+    for (const line of r.summary.lines) out.push(`     - ${line}`);
+    for (const item of r.summary.preview) {
+      out.push(`     ${item.label}: ${item.value}`);
+    }
+    for (const f of r.report.findings) {
+      out.push(`     ${f.severity.padEnd(6)} ${f.ruleId} ${f.key} @${f.offset} (${f.length}B) ${f.preview}`);
+    }
+    if (r.scrub) {
+      out.push(`     scrubbed -> ${r.scrub.output}`
+        + ` (removed: ${r.scrub.removedSegments.join(', ') || 'nothing'};`
+        + ` high-risk cleared: ${r.scrub.highRiskCleared})`);
+      for (const w of r.scrub.warnings) out.push(`     warning: ${w}`);
+      if (r.scrub.retainedFindings.length > 0) {
+        out.push('     retained after scrub: '
+          + r.scrub.retainedFindings.map((f) => `${f.ruleId} ${f.key}`).join(', '));
+      }
+    }
+  }
+  const failedCount = results.filter((r) => r.ok && r.report && exceedsThreshold(
+    r.scrub ? r.scrub.retainedFindings : r.report.findings,
+    r.scrub ? r.scrub.postScrubScore : r.report.residual_score,
+    options.failOn, options.maxScore)).length;
+  const errorCount = results.filter((r) => !r.ok).length;
+  out.push(`metaxray: ${results.length} file(s), ${failedCount} over threshold, ${errorCount} error(s)`);
+  return out.join('\n') + '\n';
+}
+
+/** Run the CLI. Returns the process exit code; never throws. */
+export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
+  const parsed = parseArgs(argv);
+  if (!parsed.ok) {
+    deps.stderr(`metaxray: ${parsed.error}\n\n${HELP}`);
+    return 2;
+  }
+  if ('help' in parsed) { deps.stdout(HELP); return 0; }
+  if ('version' in parsed) { deps.stdout(`metaxray ${VERSION}\n`); return 0; }
+  const options = parsed.options;
+
+  const files: string[] = [];
+  for (const input of options.files) {
+    let isDir = false;
+    try {
+      isDir = await deps.isDirectory(input);
+    } catch {
+      isDir = false; // readFile below reports the real IO error
+    }
+    if (isDir) {
+      try {
+        files.push(...await deps.listFiles(input));
+      } catch (e) {
+        deps.stderr(`metaxray: cannot list ${input}: ${e instanceof Error ? e.message : String(e)}\n`);
+        return 2;
+      }
+    } else {
+      files.push(input);
+    }
+  }
+  if (files.length === 0) {
+    deps.stderr('metaxray: no image files found in the given paths\n');
+    return 2;
+  }
+  if (files.length > MAX_CLI_FILES) {
+    deps.stderr(`metaxray: ${files.length} files exceeds the ${MAX_CLI_FILES}-file cap\n`);
+    return 2;
+  }
+
+  const results: FileResult[] = [];
+  for (const file of files) {
+    results.push(await processFile(file, options, deps));
+  }
+  const anyError = results.some((r) => !r.ok);
+  const anyOver = results.some((r) => r.ok && r.report && exceedsThreshold(
+    r.scrub ? r.scrub.retainedFindings : r.report.findings,
+    r.scrub ? r.scrub.postScrubScore : r.report.residual_score,
+    options.failOn, options.maxScore));
+  const exitCode = anyError ? 2 : anyOver ? 1 : 0;
+
+  if (options.json) {
+    deps.stdout(JSON.stringify({
+      tool: 'metaxray',
+      version: VERSION,
+      failOn: options.failOn,
+      ...(options.maxScore !== undefined ? { maxScore: options.maxScore } : {}),
+      exitCode,
+      results: results.map((r) => ({
+        file: r.file,
+        ok: r.ok,
+        ...(r.summary ? { summary: r.summary } : {}),
+        ...(r.report ? { report: r.report } : {}),
+        ...(r.scrub ? { scrub: r.scrub } : {}),
+        ...(r.error ? { error: r.error } : {}),
+      })),
+    }, null, 2) + '\n');
+  } else {
+    deps.stdout(renderText(results, options));
+  }
+  return exitCode;
+}

@@ -1,0 +1,29 @@
+{
+  // CLI build: plain tsc emit (no bundler, no runtime deps) so the
+  // published `metaxray` bin is just Node + the audit engine sources
+  // compiled as-is. The web build stays on vite via tsconfig.json.
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "lib": ["ES2022", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "types": [],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "rootDir": "src",
+    "outDir": "dist-cli",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["src/cli"]
+}

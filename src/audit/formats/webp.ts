@@ -4,6 +4,9 @@ import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
 import {
+  scanProvenance, provenanceTagKey, provenanceTagValue,
+} from '../provenance.js';
+import {
   computeCoverage, segmentIntervals, unaccountedFinding, type CoverageInterval,
 } from '../coverage.js';
 
@@ -54,6 +57,9 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     if (type === 'EXIF') {
       const r = parseExif(data, offset + 8);
       addTags(sink, r.tags); warnings.push(...r.warnings);
+      for (const hit of scanProvenance(data)) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset, length: totalLen });
+      }
       if (r.tags.length === 0) addTag(sink, { key: 'Make', value: bytesPreview(data, 80), offset, length: totalLen });
     } else if (type === 'XMP ') {
       addTag(sink, { key: 'XMP', value: bytesPreview(data, 200), offset, length: totalLen });
@@ -87,12 +93,18 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         && seenSub.has(sub);
       if (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH') seenSub.add(sub);
       const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed || misplaced || duplicateSub;
+      const subProv = !KNOWN.has(sub) ? scanProvenance(subData) : [];
       if (!pushSegment(segments, { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
         label: `ANMF/${sub}`, classification: meta ? 'metadata' : 'image',
-        preview: bytesPreview(subData), ...(duplicateSub ? { duplicate: true } : {}) })) return false;
+        preview: bytesPreview(subData), ...(duplicateSub ? { duplicate: true } : {}),
+        ...(subProv.length > 0 ? { provenance: true } : {}) })) return false;
       checkPad(j, subLen, end, `ANMF/${sub.trim()}`);
       if (duplicateSub) {
         addTag(sink, { key: `DuplicateChunkANMF${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
+      } else if (subProv.length > 0) {
+        for (const hit of subProv) {
+          addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: j, length: 8 + subLen });
+        }
       } else if (!KNOWN.has(sub) || badFixed || misplaced) {
         addTag(sink, { key: `UnknownChunk${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
       } else {
@@ -126,16 +138,24 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     if (SINGLETON.has(type)) seenSingleton.add(type);
     if (duplicate) warnings.push(`WebP: duplicate ${type.trim()} chunk at ${i}; only the first is kept`);
     const meta = type === 'EXIF' || type === 'XMP ' || type === 'ICCP' || !KNOWN.has(type) || badFixed || badAnmf || duplicate;
+    // No standard WebP C2PA chunk yet; a provenance payload in an
+    // unknown chunk is still a dedicated carrier (kept by default).
+    const provHits = !KNOWN.has(type) ? scanProvenance(data) : [];
     const segLen = Math.min(8 + len + (len % 2), riffEnd - i);
     if (segLen < 8 + len + (len % 2)) warnings.push(`WebP: chunk ${type.trim()} missing pad byte`);
     if (!pushSegment(segments, { offset: i, length: segLen, kind: type.trim(), label: type,
       classification: meta ? 'metadata' : 'image', preview: bytesPreview(data),
-      ...(duplicate ? { duplicate: true } : {}) })) {
+      ...(duplicate ? { duplicate: true } : {}),
+      ...(provHits.length > 0 ? { provenance: true } : {}) })) {
       return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, i);
     }
     checkPad(i, len, riffEnd, type.trim());
     if (duplicate && type !== 'EXIF' && type !== 'XMP ' && type !== 'ICCP') {
       addTag(sink, { key: `DuplicateChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
+    } else if (provHits.length > 0) {
+      for (const hit of provHits) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 8 + len });
+      }
     } else if (!KNOWN.has(type) || badFixed) {
       addTag(sink, { key: `UnknownChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
     }

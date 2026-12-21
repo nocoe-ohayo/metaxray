@@ -9,7 +9,8 @@ import { xmpTags } from './xmp.js';
 // 8 SSHORT, 9 SLONG, 10 SRATIONAL, 11 FLOAT, 12 DOUBLE.
 const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
 const TAG_NAMES: Record<number, string> = {
-  0x010f: 'Make', 0x0110: 'Model', 0x0112: 'Orientation', 0x0131: 'Software',
+  0x010e: 'ImageDescription', 0x010f: 'Make', 0x0110: 'Model', 0x0112: 'Orientation',
+  0x0131: 'Software', 0x9286: 'UserComment',
   0x0132: 'ModifyDate', 0x013b: 'Artist', 0x8298: 'Copyright', 0x8769: 'ExifIFD',
   0x8825: 'GPSIFD', 0xa005: 'InteropIFD', 0x9003: 'DateTimeOriginal',
   0x9004: 'CreateDate', 0x9010: 'OffsetTime', 0x9011: 'OffsetTimeOriginal',

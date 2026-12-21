@@ -143,16 +143,18 @@ const u32be = (v: number): Uint8Array => {
   const o = new Uint8Array(4); new DataView(o.buffer).setUint32(0, v, false); return o;
 };
 
-export function syntheticHeic(): Uint8Array {
+function syntheticIsobmff(
+  major: string, compat: string[], imageType: string, imageBytes: string,
+): Uint8Array {
   const exifItem = concat([u32be(0), buildTiffExif()]); // tiff_header_offset=0
   const xmpItem = enc('<x:xmpmeta><rdf:Description xmp:CreatorTool="FakeEditor"/></x:xmpmeta>');
-  const imageItem = enc('FAKE-HEVC-IMAGE-BYTES');
+  const imageItem = enc(imageBytes);
 
   const infe = (id: number, type: string, extra: Uint8Array): Uint8Array =>
     fullBox('infe', 2, concat([u16be(id), u16be(0), enc(type), extra]));
   const iinf = fullBox('iinf', 0, concat([
     u16be(3),
-    infe(1, 'hvc1', enc('image\0')),
+    infe(1, imageType, enc('image\0')),
     infe(2, 'Exif', enc('exif\0')),
     infe(3, 'mime', enc('xmp\0application/rdf+xml\0')),
   ]));
@@ -173,7 +175,7 @@ export function syntheticHeic(): Uint8Array {
   const iprp = box('iprp', ipco);
   const meta = fullBox('meta', 0, concat([hdlr, iinf, iloc, iprp]));
 
-  const ftyp = box('ftyp', concat([enc('heic'), u32be(0), enc('heic'), enc('mif1')]));
+  const ftyp = box('ftyp', concat([enc(major), u32be(0), ...compat.map(enc)]));
   const mdatHeader = 8;
   const mdat = box('mdat', concat([imageItem, exifItem, xmpItem]));
   // ©xyz: u16 length + u16 language + text; ©day plain text.
@@ -197,4 +199,66 @@ export function syntheticHeic(): Uint8Array {
   const itemsStart = ilocStart + 8 + 4 + 2 + 2;
   extentOffsets.forEach((off, i) => dv.setUint32(itemsStart + i * 14 + 6, off, false));
   return file;
+}
+
+export function syntheticHeic(): Uint8Array {
+  return syntheticIsobmff('heic', ['heic', 'mif1'], 'hvc1', 'FAKE-HEVC-IMAGE-BYTES');
+}
+
+/** Same container, AV1 brands/item: must audit and export as AVIF. */
+export function syntheticAvif(): Uint8Array {
+  return syntheticIsobmff('avif', ['avif', 'mif1', 'miaf'], 'av01', 'FAKE-AV01-IMAGE-BYTES');
+}
+
+/** PNG carrying a Stable Diffusion "parameters" text chunk. */
+export function syntheticPngAi(): Uint8Array {
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, 1, false); dv.setUint32(4, 1, false);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const params = 'a lighthouse at dawn, fake prompt\n'
+    + 'Negative prompt: blurry\n'
+    + 'Steps: 20, Sampler: Euler a, CFG scale: 7, Seed: 424242, Size: 512x512, Model: fake-model-v1';
+  return concat([
+    PNG_SIG,
+    pngChunk('IHDR', ihdr),
+    pngChunk('tEXt', enc(`parameters\0${params}`)),
+    pngChunk('tEXt', enc('Author\0Fake Author')),
+    pngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01])),
+    pngChunk('IEND', new Uint8Array(0)),
+  ]);
+}
+
+/** PNG carrying a C2PA manifest store in a caBX chunk (fake JUMBF). */
+export function syntheticPngC2pa(): Uint8Array {
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, 1, false); dv.setUint32(4, 1, false);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const manifest = enc('jumb jumd c2pa c2pa.manifest claim_generator="FakeCamera/1.0" '
+    + 'c2pa.assertions digitalSourceType trainedAlgorithmicMedia');
+  return concat([
+    PNG_SIG,
+    pngChunk('IHDR', ihdr),
+    pngChunk('caBX', manifest),
+    pngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01])),
+    pngChunk('IEND', new Uint8Array(0)),
+  ]);
+}
+
+/** JPEG carrying a C2PA manifest in APP11 (JUMBF) plus a COM comment. */
+export function syntheticJpegC2pa(): Uint8Array {
+  const jumbf = enc('JPjumb jumd c2pa c2pa.manifest claim_generator="FakeEditor/2.0" c2pa.signature');
+  const sof = new Uint8Array([8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+  const sosHeader = new Uint8Array([1, 1, 0, 0, 63, 0]);
+  const scan = new Uint8Array([0x00, 0x3f, 0xff, 0x00, 0x7f]);
+  return concat([
+    new Uint8Array([0xff, 0xd8]),
+    jpegSeg(0xe0, enc('JFIF\0\x01\x01\0\0\x01\0\x01\0\0')),
+    jpegSeg(0xeb, jumbf),
+    jpegSeg(0xfe, enc('a private comment')),
+    jpegSeg(0xc0, sof),
+    jpegSeg(0xda, sosHeader), scan,
+    new Uint8Array([0xff, 0xd9]),
+  ]);
 }

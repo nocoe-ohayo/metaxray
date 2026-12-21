@@ -2,15 +2,23 @@ import type { Result } from '../types.js';
 import { ok } from '../types.js';
 import { parseMedia } from '../audit/index.js';
 import { VP8X_FLAG, VP8X_RESERVED_FLAG_MASK } from '../audit/formats/webp.js';
-import { planHeicScrub } from '../audit/formats/isobmff.js';
+import { planIsobmffScrub } from '../audit/formats/isobmff.js';
 import { crc32 } from '../audit/formats/png.js';
 import type { Segment } from '../types.js';
 
-export interface LosslessOptions { keepIcc?: boolean }
+export interface LosslessOptions {
+  keepIcc?: boolean;
+  /** Keep dedicated C2PA / AI-generation carriers (default true:
+   *  provenance is evidence about origin, so removing it is the
+   *  user's explicit choice, never automatic). Provenance embedded
+   *  inside XMP/EXIF packets is removed with those packets either
+   *  way — keeping the packet would keep any GPS inside it too. */
+  keepProvenance?: boolean;
+}
 export interface LosslessResult { bytes: Uint8Array; removedSegments: string[]; warnings: string[] }
 
-const PNG_DROP = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'pHYs', 'iCCP']);
-const PNG_DROP_KEEP_ICC = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'pHYs']);
+const PNG_DROP = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'pHYs', 'iCCP', 'caBX']);
+const PNG_DROP_KEEP_ICC = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'pHYs', 'caBX']);
 const WEBP_DROP = new Set(['EXIF', 'XMP', 'ICCP']);
 const WEBP_DROP_KEEP_ICC = new Set(['EXIF', 'XMP']);
 const RIFF_MAGIC = new Uint8Array([0x52, 0x49, 0x46, 0x46]); // 'RIFF'
@@ -125,9 +133,17 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   }
   const rotation = p.tags.find((t) => t.key === 'Rotation');
   if (rotation && rotation.value !== '0deg') {
-    // HEIC irot is rendering data and stays; say so, because viewers
-    // that ignore irot will show the photo rotated.
-    warnings.push(`HEIC irot rotation (${rotation.value}) is kept (rendering data); viewers that ignore irot may show the image rotated.`);
+    // HEIC/AVIF irot is rendering data and stays; say so, because
+    // viewers that ignore irot will show the photo rotated.
+    warnings.push(`${p.format.toUpperCase()} irot rotation (${rotation.value}) is kept (rendering data); viewers that ignore irot may show the image rotated.`);
+  }
+  const keepProvenance = opts.keepProvenance ?? true;
+  const hasProvenance = p.findings.some(
+    (f) => f.ruleId === 'META-C2PA-011' || f.ruleId === 'META-AI-012');
+  if (hasProvenance) {
+    warnings.push(keepProvenance
+      ? 'C2PA/AI provenance kept (your choice): dedicated provenance carriers stay; provenance inside XMP/EXIF packets is removed with those packets.'
+      : 'C2PA/AI provenance stripped (your choice): Content Credentials / generation parameters removed.');
   }
   const removed: string[] = [];
   const keep: Uint8Array[] = [];
@@ -142,6 +158,10 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       // rebuilt canonical when a trustworthy prefix exists.
       const keepApp2Icc = opts.keepIcc && s.kind === 'APP2'
         && (s.preview ?? '').startsWith('ICC_PROFILE');
+      if (s.classification === 'metadata' && keepProvenance && s.provenance) {
+        keep.push(b.subarray(s.offset, s.offset + s.length));
+        continue;
+      }
       if (s.classification === 'metadata' && !keepApp2Icc) {
         const canonical = canonicalJpeg(b, s);
         if (canonical) keep.push(canonical);
@@ -162,6 +182,10 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       // Duplicate singleton: dropped outright, never rebuilt and
       // never kept via keepIcc — the first copy already stands.
       if (s.duplicate) { removed.push(s.kind); continue; }
+      if (keepProvenance && s.provenance) {
+        keep.push(b.subarray(s.offset, s.offset + s.length));
+        continue;
+      }
       // Malformed critical chunks are rebuilt canonical (IHDR first 13,
       // PLTE first <=768 multiple-of-3, IEND empty) instead of dropped,
       // so the output stays a structurally valid PNG.
@@ -183,10 +207,10 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
     if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
     return ok({ bytes: concat(keep), removedSegments: removed, warnings });
   }
-  if (p.format === 'heic') {
+  if (p.format === 'heic' || p.format === 'avif') {
     // iloc holds absolute offsets into mdat, so dropping boxes would corrupt
     // the file. Zero metadata payloads in place; truncate trailing bytes.
-    const plan = planHeicScrub(b, opts.keepIcc ?? false);
+    const plan = planIsobmffScrub(b, opts.keepIcc ?? false, keepProvenance);
     if (!plan.ok) return plan;
     const out = new Uint8Array(b.subarray(0, plan.value.truncateTo));
     for (const r of plan.value.zeroRanges) {
@@ -213,7 +237,8 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
         const sub = segs[k]!;
         const subKind = sub.kind.slice(5);
         const dropSub = sub.duplicate || dropKinds.has(subKind)
-          || (sub.classification === 'metadata' && !(opts.keepIcc && subKind === 'ICCP'));
+          || (sub.classification === 'metadata' && !(opts.keepIcc && subKind === 'ICCP')
+            && !(keepProvenance && sub.provenance));
         if (dropSub) { removed.push(sub.kind); continue; }
         subs.push(cleanWebpChunk(b, sub));
       }
@@ -237,7 +262,8 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       continue;
     }
     if (dropKinds.has(s.kind)
-        || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'ICCP'))) {
+        || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'ICCP')
+          && !(keepProvenance && s.provenance))) {
       removed.push(s.kind); continue;
     }
     chunks.push(cleanWebpChunk(b, s));

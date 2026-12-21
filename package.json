@@ -1,7 +1,7 @@
 {
   "name": "metaxray",
-  "version": "0.2.0",
-  "description": "Verifiable, zero-exfiltration, dual-mode client-side media metadata auditing and sanitization workbench",
+  "version": "0.3.0",
+  "description": "See what your photo carries (GPS, serials, C2PA, AI prompts), scrub it locally, prove it is gone. Zero upload. Web workbench + CLI.",
   "license": "MIT",
   "author": "nocoe",
   "homepage": "https://github.com/nocoe-ohayo/metaxray",
@@ -24,16 +24,28 @@
     "sanitize",
     "zero-upload",
     "client-side",
-    "forensics"
+    "forensics",
+    "avif",
+    "c2pa",
+    "content-credentials",
+    "ai-metadata",
+    "cli"
   ],
   "type": "module",
-  "private": true,
+  "bin": {
+    "metaxray": "dist-cli/cli/main.js"
+  },
+  "files": [
+    "dist-cli",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm run build:cli",
     "preview": "vite preview --host 127.0.0.1 --port 5173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
@@ -41,7 +53,10 @@
     "bench": "tsx benchmarks/run_bench.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "single": "npm run build && node scripts/make-single-file.mjs",
-    "demo": "npm run build && npx vite preview --open \"/?demo=1\""
+    "demo": "npm run build && npx vite preview --open \"/?demo=1\"",
+    "build:cli": "tsc -p tsconfig.cli.json && chmod +x dist-cli/cli/main.js",
+    "cli": "npm run build:cli && node dist-cli/cli/main.js",
+    "prepublishOnly": "npm run build:cli"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

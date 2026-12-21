@@ -6,6 +6,27 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- AVIF is a first-class format, no longer mislabelled HEIC: ftyp brand
+  classification (`avif`/`avis`/MA1A/MA1B, codec-neutral `mif1` decided
+  by compatible brands then `av01`/`hvc1` item type), `.avif` /
+  `image/avif` export naming, AVIF wording in UI/scrub warnings.
+- C2PA / AI-generation provenance detection (`META-C2PA-011`,
+  `META-AI-012`): Content Credentials manifests (JPEG APP11 JUMBF, PNG
+  `caBX`, HEIF/AVIF C2PA uuid box, XMP digitalSourceType) and SD /
+  ComfyUI / NovelAI / InvokeAI prompt+parameters, previewed in the
+  report. Dedicated provenance carriers are kept by default — removing
+  proof of origin is the user's explicit choice (UI checkbox, CLI
+  `--strip-provenance`), never automatic.
+- Plain-language leak summary: one-sentence verdict, what a stranger
+  would learn, and a preview of the actual values, in the UI, HTML
+  report and CLI — not just the findings table.
+- Node CLI (`npx metaxray`, `src/cli/`): scan files/directories,
+  `--json`, `--scrub --out-dir`, `--fail-on` / `--max-score` with CI
+  exit codes 0/1/2, zero runtime dependencies. Package is now
+  publishable (`bin` + `files` + `prepublishOnly`); version 0.3.0.
+
 ### Fixed
 
 - GPS findings aggregate into one META-GPS-001 per file (was one HIGH

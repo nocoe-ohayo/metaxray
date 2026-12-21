@@ -1,10 +1,15 @@
 import type { Tag } from '../types.js';
 import { LATIN1 } from '../types.js';
+import {
+  scanProvenance, provenanceTagKey, provenanceTagValue,
+} from './provenance.js';
 
 // XMP packet scanner for the fields whose severity must not hide inside
 // the generic "XMP packet" MEDIUM finding: GPS coordinates are a HIGH
-// location leak exactly like EXIF GPS, and an owner name is a HIGH
-// identity leak. The packet tag itself is still emitted by callers
+// location leak exactly like EXIF GPS, an owner name is a HIGH
+// identity leak, and C2PA / AI-generation provenance (digitalSourceType,
+// claim generator, AI CreatorTool) gets its own see-and-decide finding.
+// The packet tag itself is still emitted by callers
 // (META-XMP-005); these extracted tags ride alongside it and the
 // classifier folds the GPS ones into the single aggregated GPS finding.
 //
@@ -68,7 +73,7 @@ function parseXmpAltitude(raw: string): number | null {
  */
 export function xmpTags(data: Uint8Array, offset: number, length: number): Tag[] {
   const xml = LATIN1.decode(data.subarray(0, MAX_SCAN_BYTES));
-  if (!/GPS|OwnerName/i.test(xml)) return [];
+  if (!/GPS|OwnerName|c2pa|digitalSourceType|claim_generator|CreatorTool/i.test(xml)) return [];
   const tags: Tag[] = [];
   const seen = new Set<string>();
   const push = (key: string, value: string): void => {
@@ -93,6 +98,19 @@ export function xmpTags(data: Uint8Array, offset: number, length: number): Tag[]
   }
   for (const raw of propertyValues(xml, 'OwnerName')) {
     if (raw) push('CameraOwnerName', raw);
+  }
+  // Provenance riding in the packet. Note the packet is not a
+  // dedicated provenance carrier: scrubbing XMP removes these with it
+  // (keeping the packet would keep any GPS in it too), which the
+  // summary/UI state plainly. Dedicated C2PA boxes are kept by default.
+  for (const hit of scanProvenance(data)) {
+    push(provenanceTagKey(hit), provenanceTagValue(hit));
+  }
+  for (const raw of propertyValues(xml, 'CreatorTool')) {
+    if (!raw) continue;
+    for (const hit of scanProvenance(new TextEncoder().encode(raw), { key: 'CreatorTool' })) {
+      push(provenanceTagKey(hit), provenanceTagValue(hit));
+    }
   }
   return tags;
 }

@@ -1,13 +1,19 @@
-import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
+import type { Format, ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, newTagSink, addTag, addTags, finishTags, capWarnings } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
 import {
+  scanProvenance, provenanceTagKey, provenanceTagValue,
+  type ProvenanceHit,
+} from '../provenance.js';
+import {
   computeCoverage, unaccountedFinding, type CoverageInterval,
 } from '../coverage.js';
 
-// ISO-BMFF / HEIF (HEIC) box walker.
+// ISO-BMFF / HEIF box walker: HEIC (HEVC) and AVIF (AV1) share the
+// container, but they are different formats with different extensions
+// and MIME types — an AVIF must never be reported or exported as HEIC.
 // Boxes: [size:u32][type:4cc][payload]; size==1 => 64-bit largesize follows,
 // size==0 => box extends to end of its parent. All offset arithmetic is
 // bounds-checked; depth and box-count caps stop hostile nesting (I3).
@@ -19,9 +25,18 @@ import {
 // Because iloc uses absolute offsets, lossless scrubbing cannot drop boxes
 // (that would shift mdat); sanitize/lossless.ts zeroes payloads in place.
 
-export const HEIF_BRANDS = new Set([
+/** HEVC-coded HEIF brands -> HEIC. */
+export const HEIC_BRANDS = new Set([
   'heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs',
-  'mif1', 'mif2', 'msf1', 'avif', 'avis',
+]);
+/** AV1-coded brands -> AVIF ('avis' = AVIF image sequence, MA1A/MA1B
+ *  are the AVIF profile brands). */
+export const AVIF_BRANDS = new Set(['avif', 'avis', 'MA1A', 'MA1B']);
+/** Codec-neutral HEIF brands: the codec brand in the compatible list
+ *  (or the image item type) decides HEIC vs AVIF. */
+export const GENERIC_HEIF_BRANDS = new Set(['mif1', 'mif2', 'msf1', 'miaf']);
+export const HEIF_BRANDS = new Set([
+  ...HEIC_BRANDS, ...AVIF_BRANDS, ...GENERIC_HEIF_BRANDS,
 ]);
 
 const MAX_DEPTH = 8;
@@ -34,6 +49,9 @@ const CONTAINERS = new Set([
 // FullBox containers: 4 bytes version/flags before children.
 const FULL_CONTAINERS = new Set(['meta', 'iref']);
 const XMP_UUID = 'be7acfcb97a942e89c71999491e3afac';
+/** C2PA manifest store in ISO-BMFF rides in a uuid box with this
+ *  usertype (Content Credentials), JUMBF boxes inside. */
+const C2PA_UUID = 'd8fec3d61b0e483c929758287e7ec481';
 
 export interface BoxNode {
   type: string;
@@ -148,6 +166,43 @@ export function* flatten(nodes: BoxNode[]): Generator<BoxNode> {
 export function isobmffBrand(b: Uint8Array): string | null {
   if (b.byteLength < 12 || fourcc(b, 4) !== 'ftyp') return null;
   return fourcc(b, 8);
+}
+
+/** All ftyp brands (major first, then compatible), bounded. The box
+ *  size is honoured but never trusted past the buffer or 64 bytes of
+ *  brands — a longer brand list is a carrier, not compatibility. */
+export function isobmffBrands(b: Uint8Array): string[] {
+  if (b.byteLength < 12 || fourcc(b, 4) !== 'ftyp') return [];
+  const declared = u32be(b, 0);
+  const boxEnd = declared >= 8 ? Math.min(b.byteLength, declared) : b.byteLength;
+  const brands: string[] = [];
+  // payload: major(4) minor(4) compatible(4 each)
+  for (let o = 8; o + 4 <= Math.min(boxEnd, 8 + 64); o += 4) {
+    if (o === 12) continue; // minor version, not a brand
+    brands.push(fourcc(b, o));
+  }
+  return brands;
+}
+
+/**
+ * HEIC vs AVIF from ftyp brands, or null for non-HEIF ISO-BMFF
+ * (mp4/mov/...). Major brand decides when it names a codec; for the
+ * codec-neutral mif1/mif2/msf1/miaf majors the compatible brands
+ * decide, and a file claiming both codecs falls back to 'heic' here
+ * (parseIsobmff re-checks against the actual image item type).
+ */
+export function isobmffFormat(b: Uint8Array): 'heic' | 'avif' | null {
+  const brands = isobmffBrands(b);
+  const major = brands[0];
+  if (!major) return null;
+  if (AVIF_BRANDS.has(major)) return 'avif';
+  if (HEIC_BRANDS.has(major)) return 'heic';
+  if (!GENERIC_HEIF_BRANDS.has(major)) return null;
+  const compat = brands.slice(1);
+  const avif = compat.some((x) => AVIF_BRANDS.has(x));
+  const heic = compat.some((x) => HEIC_BRANDS.has(x));
+  if (avif && !heic) return 'avif';
+  return 'heic';
 }
 
 // ---- item location (iinf/infe + iloc) -------------------------------------
@@ -385,7 +440,7 @@ const UDTA_TAGS: Record<string, string> = {
   '©xyz': 'GPSPosition', '©day': 'CreateDate', '©too': 'Software',
   '©nam': 'Artist', '©cmt': 'Comment', '©cpy': 'Copyright',
 };
-const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml', 'emsg']);
+const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml', 'emsg', 'c2pa']);
 // Boxes with a known structural/rendering role, at any depth. Anything
 // else — top-level or nested in meta/moov/ipco — is an unknown carrier:
 // reported and zeroed, like free/skip. ('junk'/'wide'/'pnot' padding
@@ -403,7 +458,7 @@ const KNOWN_BOXES = new Set([
   'subs', 'tfhd', 'tfdt', 'trun', 'mfhd', 'trex', 'mehd', 'prft', 'emsg',
   'thmb', 'cdsc', 'auxl', 'dimg', 'prem', 'hvc1', 'hev1', 'hvt1', 'av01',
   'avc1', 'mp4a', 'mp4v', 'encv', 'enca', 'Exif', 'xml ', 'bxml', 'aART',
-  'meta', 'hdlr', 'dinf', 'stbl',
+  'meta', 'hdlr', 'dinf', 'stbl', 'c2pa',
 ]);
 const isUnknownBox = (n: BoxNode): boolean =>
   n.type !== 'TRAILING' && !KNOWN_BOXES.has(n.type) && !UDTA_TAGS[n.type];
@@ -796,6 +851,42 @@ function heicCoverageIntervals(
   return intervals;
 }
 
+
+// ---- provenance carriers (C2PA / AI) --------------------------------------
+// Dedicated carriers Mode A keeps by default (user's call to strip):
+// the C2PA uuid box, a 'c2pa' box, an unknown box whose payload is a
+// manifest, and a mime/unknown item carrying one. XMP/Exif-embedded
+// provenance is reported but rides out with its packet.
+
+const uuidHex = (b: Uint8Array, n: BoxNode): string =>
+  [...b.subarray(n.offset + 8, n.offset + 24)]
+    .map((x) => x.toString(16).padStart(2, '0')).join('');
+
+function boxProvenance(b: Uint8Array, n: BoxNode): ProvenanceHit[] {
+  const payload = boxPayload(b, n);
+  if (allZero(payload)) return [];
+  if (n.type === 'c2pa') return scanProvenance(payload, { dedicated: true });
+  if (n.type === 'uuid') {
+    if (uuidHex(b, n) === C2PA_UUID) return scanProvenance(payload, { dedicated: true });
+    return scanProvenance(payload);
+  }
+  if (isUnknownBox(n) || n.depthLimited) return scanProvenance(payload);
+  return [];
+}
+
+function itemProvenance(b: Uint8Array, item: HeifItem): ProvenanceHit[] {
+  const cat = itemCategory(item);
+  if (cat !== 'mime' && cat !== 'unknown') return [];
+  const data = itemBytes(b, item);
+  if (item.contentType?.toLowerCase().includes('c2pa')) {
+    return [{
+      kind: 'c2pa', label: 'C2PA manifest (Content Credentials)',
+      preview: `item ${item.id} content_type=${item.contentType}`,
+    }];
+  }
+  return data && !allZero(data) ? scanProvenance(data) : [];
+}
+
 export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   const brand = isobmffBrand(b);
   if (!brand) return err('MALFORMED', 'ISO-BMFF: missing ftyp box');
@@ -819,6 +910,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     segments.push({
       offset: n.offset, length: n.size, kind: n.type, label: n.path, classification,
       preview: bytesPreview(boxPayload(b, n)),
+      ...(boxProvenance(b, n).length > 0 ? { provenance: true } : {}),
     });
     const payload = boxPayload(b, n);
     const tail = fixedBoxTail(b, n);
@@ -841,7 +933,18 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       }
     } else if ((unknown || n.depthLimited) && !hasZeroedAncestor(n)) {
       if (!allZero(payload)) {
-        addTag(sink, { key: `UnknownBox${n.type}`, value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
+        const hits = boxProvenance(b, n);
+        if (hits.length > 0) {
+          for (const hit of hits) {
+            addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: n.offset, length: n.size });
+          }
+        } else {
+          addTag(sink, { key: `UnknownBox${n.type}`, value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
+        }
+      }
+    } else if (n.type === 'c2pa' && !allZero(payload)) {
+      for (const hit of boxProvenance(b, n)) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: n.offset, length: n.size });
       }
     } else if (n.type === 'ftyp' || n.type === 'styp') {
       const brands: string[] = [];
@@ -879,11 +982,15 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     } else if (n.type === 'mvhd' || n.type === 'tkhd' || n.type === 'mdhd') {
       macTimeTag(b, n, sink);
     } else if (n.type === 'uuid') {
-      const uuid = [...b.subarray(n.offset + 8, n.offset + 24)]
-        .map((x) => x.toString(16).padStart(2, '0')).join('');
+      const uuid = uuidHex(b, n);
+      const hits = boxProvenance(b, n);
       if (uuid === XMP_UUID && !allZero(payload)) {
         addTag(sink, { key: 'XMP', value: bytesPreview(payload, 200), offset: n.offset, length: n.size });
         addTags(sink, xmpTags(payload, n.offset, n.size));
+      } else if (hits.length > 0) {
+        for (const hit of hits) {
+          addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: n.offset, length: n.size });
+        }
       } else if (!allZero(payload)) {
         addTag(sink, { key: 'MakerNote', value: `uuid ${uuid}`, offset: n.offset, length: n.size });
       }
@@ -969,7 +1076,16 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     // reported/scrubbed separately); vacuous truth is correct here.
     const extentZero = item.extents.every((e) =>
       e.offset + e.length <= b.byteLength && allZero(b.subarray(e.offset, e.offset + e.length)));
-    if (cat !== 'image' && !extentZero) {
+    // Dedicated provenance item (C2PA/AI in a mime/unknown item):
+    // reported under its own rule, not as a generic unknown carrier.
+    const provHits = extentZero ? [] : itemProvenance(b, item);
+    if (provHits.length > 0) {
+      const at = first ? { offset: first.offset, length: first.length } : { offset: 0, length: 0 };
+      for (const hit of provHits) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), ...at });
+      }
+    }
+    if (cat !== 'image' && !extentZero && provHits.length === 0) {
       const at = first ? { offset: first.offset, length: first.length } : { offset: 0, length: 0 };
       if (cat === 'thumbnail') {
         addTag(sink, { key: 'ThumbnailItem', value: `${item.type} item ${item.id}`, ...at });
@@ -1005,6 +1121,9 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       }
       const r = parseExif(data.subarray(tiffStart), first.offset + tiffStart);
       addTags(sink, r.tags); warnings.push(...r.warnings);
+      for (const hit of scanProvenance(data)) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: first.offset, length: first.length });
+      }
       if (r.tags.length === 0) {
         addTag(sink, { key: 'Make', value: bytesPreview(data, 80), offset: first.offset, length: first.length });
       }
@@ -1024,9 +1143,18 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   const findings = [...classifyTags(tags), ...extra,
     ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
+  // Codec-neutral major brand claiming both codecs (or neither): the
+  // image item type is the ground truth (av01 = AVIF, hvc1 = HEIC).
+  let format: Format = isobmffFormat(b) ?? 'heic';
+  const major = isobmffBrand(b);
+  if (major && GENERIC_HEIF_BRANDS.has(major)) {
+    const types = new Set(items.map((it) => it.type));
+    if (types.has('av01') && !types.has('hvc1') && !types.has('hev1')) format = 'avif';
+    else if ((types.has('hvc1') || types.has('hev1')) && !types.has('av01')) format = 'heic';
+  }
   return ok(dimensions
-    ? { format: 'heic', dimensions, segments, tags, findings, warnings: capped, coverage }
-    : { format: 'heic', segments, tags, findings, warnings: capped, coverage });
+    ? { format, dimensions, segments, tags, findings, warnings: capped, coverage }
+    : { format, segments, tags, findings, warnings: capped, coverage });
 }
 
 // ---- lossless scrub plan ---------------------------------------------------
@@ -1035,11 +1163,13 @@ export interface ScrubRange { offset: number; length: number; label: string }
 export interface HeicScrubPlan { zeroRanges: ScrubRange[]; truncateTo: number; removed: string[]; warnings: string[] }
 
 /**
- * HEIC Mode A cannot drop boxes (iloc holds absolute offsets into mdat), so
+ * HEIC/AVIF Mode A cannot drop boxes (iloc holds absolute offsets into mdat), so
  * metadata payloads are zeroed in place and trailing bytes truncated. Box
  * sizes/offsets are preserved, keeping the file structurally valid.
  */
-export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrubPlan> {
+export function planIsobmffScrub(
+  b: Uint8Array, keepIcc: boolean, keepProvenance = true,
+): Result<HeicScrubPlan> {
   const walked = walkBoxes(b);
   if (!walked.ok) return walked;
   const { roots } = walked.value;
@@ -1067,6 +1197,10 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
       zero(excess.offset, excess.length, 'grid-excess');
     }
     if (itemCategory(item) === 'image') continue;
+    if (keepProvenance && itemProvenance(b, item).length > 0) {
+      warnings.push(`Provenance item ${item.id} kept (your choice; strip provenance to remove it).`);
+      continue;
+    }
     if (item.external) {
       warnings.push(`HEIF ${item.type} item ${item.id}: externally/idat-referenced; not scrubbed`);
       continue;
@@ -1105,10 +1239,14 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
     } else if (n.type === 'TRAILING') {
       zero(n.offset, n.size, 'nested-trailing');
     } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst' || n.type === 'keys'
-        || n.type === 'xml ' || n.type === 'bxml'
+        || n.type === 'xml ' || n.type === 'bxml' || n.type === 'c2pa'
         || n.type === 'free' || n.type === 'skip' || n.type === 'emsg' || UDTA_TAGS[n.type]
         || isUnknownBox(n) || n.depthLimited) {
-      zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);
+      if (keepProvenance && boxProvenance(b, n).length > 0) {
+        warnings.push(`Provenance box ${n.type} kept (your choice; strip provenance to remove it).`);
+      } else {
+        zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);
+      }
     } else if (n.type === 'iloc') {
       const { tailOffset, tailLength } = parseIloc(b, n, []);
       if (tailOffset !== undefined && tailLength) zero(tailOffset, tailLength, 'iloc-tail');
@@ -1130,6 +1268,10 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
       if (p + 4 + stampLen <= n.offset + n.size) zero(p + 4, stampLen, `${n.type}-timestamps`);
     }
   }
-  warnings.push('HEIC lossless scrub zeroes metadata payloads in place (iloc offsets preserved); box structure and image data untouched.');
+  const label = isobmffFormat(b) === 'avif' ? 'AVIF' : 'HEIC';
+  warnings.push(`${label} lossless scrub zeroes metadata payloads in place (iloc offsets preserved); box structure and image data untouched.`);
   return ok({ zeroRanges, truncateTo, removed, warnings: capWarnings(warnings) });
 }
+
+/** Back-compat alias (the walker now covers AVIF too). */
+export const planHeicScrub = planIsobmffScrub;

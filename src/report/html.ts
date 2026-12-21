@@ -1,6 +1,7 @@
 import type { AuditReport } from '../types.js';
 import type { BatchResult } from '../batch/batch.js';
 import type { VerifyReceipt } from '../verify/verify.js';
+import { summarizeReport } from './summary.js';
 
 // Standalone HTML audit report export. Self-contained: inline CSS, no
 // scripts, no external resources, strict CSP — safe to *open* offline.
@@ -21,6 +22,11 @@ th{background:#161b22}.sev-HIGH{color:#ff7b72;font-weight:700}.sev-MEDIUM{color:
 .bar div{min-width:1px}.image{background:#238636}.metadata{background:#da3633}.structural{background:#6e7681}.trailing{background:#bf8700}
 .warn{color:#e3b341}.ok{color:#3fb950}.bad{color:#ff7b72}.muted{color:#8b949e}
 .score{font-size:1.6rem;font-weight:700}
+.summary{border:1px solid #30363d;border-left:6px solid #8b949e;border-radius:8px;padding:12px 16px;margin:12px 0;background:#161b22}
+.summary-danger{border-left-color:#f85149}.summary-caution{border-left-color:#d29922}
+.summary-choice{border-left-color:#bc8cff}.summary-clean{border-left-color:#3fb950}
+.headline{font-size:1.15rem;font-weight:700;margin:0 0 4px}.summary ul{margin:8px 0;padding-left:20px}
+.preview{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px}.preview dt{color:#8b949e}.preview dd{margin:0;word-break:break-all}
 `;
 
 const shell = (title: string, body: string): string => `<!doctype html>
@@ -40,7 +46,18 @@ function segmentBar(r: AuditReport): string {
   const divs = r.structural_segments.slice(0, MAX_HTML_ROWS).map((s) =>
     `<div class="${s.classification}" style="flex:${Math.max(s.length, 1)}" title="${escHtml(s.label)} @${s.offset} ${s.length}B"></div>`).join('');
   return `<div class="bar">${divs}</div>
-<p class="muted">■ image ■ metadata ■ structural ■ trailing (proportional to bytes; nested HEIC boxes overlap)</p>`;
+<p class="muted">■ image ■ metadata ■ structural ■ trailing (proportional to bytes; nested HEIC/AVIF boxes overlap)</p>`;
+}
+
+function summaryBlock(r: AuditReport): string {
+  const sum = summarizeReport(r);
+  return `<div class="summary summary-${sum.verdict}">
+<p class="headline">${escHtml(sum.headline)}</p>
+<p class="muted">${escHtml(sum.fileLine)}</p>
+${sum.lines.length ? `<ul>${sum.lines.map((l) => `<li>${escHtml(l)}</li>`).join('')}</ul>` : ''}
+${sum.preview.length ? `<dl class="preview">${sum.preview.map((item) =>
+    `<dt>${escHtml(item.label)}</dt><dd>${escHtml(item.value)}</dd>`).join('')}</dl>` : ''}
+</div>`;
 }
 
 function coverageLine(r: AuditReport): string {
@@ -82,6 +99,7 @@ export function renderHtmlReport(report: AuditReport, opts: HtmlReportOptions = 
 <p>${report.format}${dims} · ${report.byte_size} bytes · ${escHtml(report.timestamp_local)}<br/>
 sha256 <code>${report.sha256_input}</code></p>
 <p>Residual score <span class="score">${report.residual_score}/100</span></p>
+${summaryBlock(report)}
 ${coverageLine(report)}
 ${segmentBar(report)}
 ${report.warnings.slice(0, 50).map((w) => `<p class="warn">⚠ ${escHtml(w)}</p>`).join('')}
@@ -125,6 +143,7 @@ unaccounted nonzero bytes: ${s.totalUnaccountedNonzeroBytes}</p>
     if (item.report) {
       body += `<h2>${escHtml(item.name)}</h2>
 <p>${item.report.format} · score ${item.report.residual_score}/100 · sha256 <code>${item.report.sha256_input}</code></p>
+${summaryBlock(item.report)}
 ${coverageLine(item.report)}
 ${segmentBar(item.report)}${findingsTable(item.report)}`;
       if (item.verify) {

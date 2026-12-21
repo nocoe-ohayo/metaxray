@@ -6,7 +6,10 @@ import { syntheticJpeg } from './fixtures/synthetic.js';
 import { processBatch, type BatchInput, type BatchResult } from './batch/batch.js';
 import { renderHtmlReport, renderBatchHtmlReport, escHtml } from './report/html.js';
 import { renderShareCardSvg, renderBatchShareCardSvg } from './report/card.js';
-import { MAX_FILE_BYTES, type AuditReport } from './types.js';
+import {
+  MAX_FILE_BYTES, formatExtension, formatMime, type AuditReport,
+} from './types.js';
+import { summarizeReport } from './report/summary.js';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 let current: Uint8Array | null = null;
@@ -39,7 +42,15 @@ function renderReport(title: string, r: AuditReport): string {
   const moreWarnings = r.warnings.length > MAX_RENDER_WARNINGS
     ? `<p class="warn">…and ${r.warnings.length - MAX_RENDER_WARNINGS} more warnings</p>` : '';
   const cov = r.byte_coverage;
-  return `<h2>${esc(title)}</h2>
+  const sum = summarizeReport(r);
+  const summary = `<div class="summary summary-${sum.verdict}">
+    <p class="headline">${esc(sum.headline)}</p>
+    <p class="fileline">${esc(sum.fileLine)} · residual score ${r.residual_score}/100</p>
+    ${sum.lines.length ? `<ul>${sum.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+    ${sum.preview.length ? `<dl class="preview">${sum.preview.map((item) =>
+      `<dt class="sev-${item.severity}">${esc(item.label)}</dt><dd>${esc(item.value)}</dd>`).join('')}</dl>` : ''}
+  </div>`;
+  return `<h2>${esc(title)}</h2>${summary}
     <p>${r.format} · ${r.byte_size} bytes · residual score <b>${r.residual_score}/100</b><br/>sha256 ${r.sha256_input}<br/>
     byte coverage: image ${cov.image_bytes} · structural ${cov.structural_bytes} · metadata ${cov.metadata_bytes} · trailing ${cov.trailing_bytes} · unaccounted ${cov.unaccounted_bytes} (${cov.unaccounted_pct.toFixed(2)}%, ${cov.unaccounted_nonzero_bytes} nonzero)</p>
     <div class="bar">${bar}</div>
@@ -130,6 +141,7 @@ $('sanitize').addEventListener('click', async () => {
   btn.disabled = true;
   const gen = generation;
   const keepIcc = ($('keep-icc') as HTMLInputElement).checked;
+  const keepProvenance = ($('keep-provenance') as HTMLInputElement).checked;
   try {
   const el0 = $('results');
   if (batchInputs) {
@@ -142,7 +154,7 @@ $('sanitize').addEventListener('click', async () => {
     const inputs = batchInputs;
     el0.innerHTML = '<p>Batch processing…</p>';
     const result = await processBatch(inputs, {
-      mode: 'lossless', keepIcc,
+      mode: 'lossless', keepIcc, keepProvenance,
       onProgress: (done, total, name) => {
         if (gen === generation) el0.innerHTML = `<p>Batch ${done}/${total} — ${esc(name)}</p>`;
       },
@@ -176,11 +188,11 @@ $('sanitize').addEventListener('click', async () => {
   let removedSegments: string[] | undefined;
   let scrubbedBytes: Uint8Array; let scrubbedMime = 'image/jpeg';
   if (mode === 'lossless') {
-    const r = sanitizeLossless(inputBytes, { keepIcc });
+    const r = sanitizeLossless(inputBytes, { keepIcc, keepProvenance });
     if (!r.ok) { el.innerHTML += `<p class="warn">${esc(r.error.message)}</p>`; return; }
     scrubbedBytes = r.value.bytes; warnings = r.value.warnings;
     removedSegments = r.value.removedSegments;
-    scrubbedMime = `image/${inputReport.format}`;
+    scrubbedMime = formatMime(inputReport.format); // AVIF stays image/avif, never heic
     extra = `Removed: ${removedSegments.join(', ') || 'nothing'}`;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -188,6 +200,10 @@ $('sanitize').addEventListener('click', async () => {
     if (gen !== generation) return;
     if (!r.ok) { el.innerHTML += `<p class="warn">${esc(r.error.message)}</p>`; return; }
     scrubbedBytes = r.value.bytes; warnings = r.value.warnings;
+    if (keepProvenance && inputReport.findings.some(
+      (f) => f.ruleId === 'META-C2PA-011' || f.ruleId === 'META-AI-012')) {
+      warnings.push('Mode B re-encode cannot keep C2PA/AI provenance — it is dropped. Use Mode A to keep it.');
+    }
     scrubbedMime = r.value.mime;
     const psnr = Number.isFinite(r.value.psnrDb) ? `${r.value.psnrDb.toFixed(1)}dB` : 'n/a';
     extra = `Δ ${r.value.sizeDeltaBytes}B (${r.value.sizeDeltaPct.toFixed(1)}%) · ${r.value.latencyMs.toFixed(0)}ms · PSNR ${psnr}`;
@@ -223,14 +239,14 @@ $('results').addEventListener('click', (e) => {
   if (!btn || !batchResult) return;
   const item = batchResult.items[Number(btn.dataset.batchDownload)];
   if (!item?.output || !item.report) return;
-  const ext = item.report.format === 'jpeg' ? 'jpg' : item.report.format;
+  const ext = formatExtension(item.report.format); // avif -> .avif, heic -> .heic
   const base = item.name.replace(/\.[^.]*$/, '') || 'sanitized';
-  download(item.output as BlobPart, `${base}.sanitized.${ext}`, `image/${item.report.format}`);
+  download(item.output as BlobPart, `${base}.sanitized.${ext}`, formatMime(item.report.format));
 });
 $('export-img').addEventListener('click', () => {
   if (!output) return;
   // Extension follows the *output* mime (Mode B may change format, e.g.
-  // HEIC in -> JPEG out), not the input format.
+  // HEIC/AVIF in -> JPEG out), not the input format.
   const ext = outputMime === 'image/jpeg' ? 'jpg' : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });

@@ -11,12 +11,12 @@ export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const err = (code: AuditError['code'], message: string, offset?: number): Result<never> =>
   offset === undefined ? { ok: false, error: { code, message } } : { ok: false, error: { code, message, offset } };
 
-export type Format = 'jpeg' | 'png' | 'webp' | 'heic';
+export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
   | 'META-XMP-005' | 'META-THUMB-006' | 'META-ICC-007' | 'META-TRAIL-008' | 'META-TEXT-009'
-  | 'META-UNACCOUNTED-010';
+  | 'META-UNACCOUNTED-010' | 'META-C2PA-011' | 'META-AI-012';
 
 export interface Segment {
   offset: number; length: number; kind: string; label: string;
@@ -25,6 +25,11 @@ export interface Segment {
   /** Repeat of a singleton chunk (2nd IHDR/VP8X/...): reported, and
    *  scrub drops it even where the first occurrence is kept/rebuilt. */
   duplicate?: boolean;
+  /** Dedicated C2PA / AI-generation carrier (JPEG APP11 JUMBF, PNG
+   *  caBX or parameters/prompt text chunk, ...). Mode A keeps it by
+   *  default — provenance is the user's call, not an automatic delete —
+   *  and strips it only when keepProvenance is false. */
+  provenance?: boolean;
 }
 export interface ByteRange { offset: number; length: number }
 /**
@@ -92,6 +97,7 @@ export function pushSegment(segments: Segment[], seg: Segment): boolean {
   // APPn segments are distinct carriers (ICC vs MP Extension APP2 must
   // not merge: keepIcc treats them differently).
   if (last && last.kind === seg.kind && !seg.kind.startsWith('APP')
+      && !seg.provenance && !last.provenance
       && last.classification === seg.classification
       && last.offset + last.length === seg.offset) {
     last.length += seg.length;
@@ -164,3 +170,12 @@ export function asciiAt(b: Uint8Array, offset: number, length = 4): string {
   for (let i = 0; i < length; i++) out += String.fromCharCode(b[offset + i] ?? 0);
   return out;
 }
+
+/** Human label / MIME / file extension per format. AVIF is its own
+ *  format here, not a HEIC alias: an AVIF scrubbed in Mode A must
+ *  download as .avif / image/avif, never .heic. */
+export const formatLabel = (f: Format): string =>
+  f === 'jpeg' ? 'JPEG' : f === 'png' ? 'PNG' : f === 'webp' ? 'WebP'
+  : f === 'avif' ? 'AVIF' : 'HEIC';
+export const formatMime = (f: Format): string => `image/${f}`;
+export const formatExtension = (f: Format): string => (f === 'jpeg' ? 'jpg' : f);

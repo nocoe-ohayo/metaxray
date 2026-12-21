@@ -61,6 +61,14 @@ async function processOne(input: BatchInput, opts: BatchOptions): Promise<BatchI
   if (!scrubbed.ok) return { name: input.name, ok: false, report: before.value, error: scrubbed.error };
   const receipt = await verify(before.value, scrubbed.value.bytes);
   if (!receipt.ok) return { name: input.name, ok: false, report: before.value, error: receipt.error };
+  if (!receipt.value.integrity_verified) {
+    // 输出结构坏了就别报 ok，也别把损坏的字节当成品发出去
+    return { name: input.name, ok: false, report: before.value,
+      removedSegments: scrubbed.value.removedSegments,
+      warnings: scrubbed.value.warnings, verify: receipt.value,
+      error: { code: 'MALFORMED',
+        message: 'scrub output failed integrity check (structural damage)' } };
+  }
   return {
     name: input.name, ok: true, report: before.value,
     output: scrubbed.value.bytes, removedSegments: scrubbed.value.removedSegments,

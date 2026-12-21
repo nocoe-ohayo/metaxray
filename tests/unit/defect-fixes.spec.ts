@@ -231,11 +231,11 @@ describe('heic carriers', () => {
     const bytes = syntheticHeic();
     const dropped = sanitizeLossless(bytes);
     if (!dropped.ok) throw new Error(dropped.error.message);
-    expect(latin1(dropped.value.bytes)).not.toContain('fake-icc-profile');
+    expect(latin1(dropped.value.bytes)).not.toContain('Fake sRGB');
     expect(dropped.value.warnings.join(' ')).toMatch(/irot/);
     const kept = sanitizeLossless(bytes, { keepIcc: true });
     if (!kept.ok) throw new Error(kept.error.message);
-    expect(latin1(kept.value.bytes)).toContain('fake-icc-profile');
+    expect(latin1(kept.value.bytes)).toContain('Fake sRGB');
   });
 });
 

@@ -29,6 +29,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Laundering round: provenance words alone no longer earn keep-by-default
+  (C2PA must be a structurally valid JUMBF manifest in a dedicated
+  carrier — split APP11 segments are reassembled — and AI parameters
+  must match a real parameter structure, compressed text included);
+  HEIC/AVIF `aART`/`prft`/`Exif` box/nested `meta`/`dref` `url` now get
+  findings and are scrubbed, and an empty `moof` no longer makes `mdat`
+  wholesale-trusted; JPEG without EOI and PNG CRC mismatch / missing
+  IEND are findings, not a clean 0 (scrub appends EOI/IEND and rewrites
+  CRCs); PNG `tRNS` must fit the palette and position, `hIST` is
+  reported and dropped; out-of-sequence / DRI-less JPEG restart markers
+  are reported and normalised; "Keep ICC" only keeps structurally valid
+  ICC profiles (JPEG segments reassembled, PNG iCCP inflated and
+  checked); iloc extents overlapping image/structural data are clipped
+  instead of zeroing the photo; scrub output that fails the integrity
+  check is an error in batch/CLI/UI, never "ok"; Mode B's 40 MP guard
+  uses the largest declared size anywhere (duplicate SOF/VP8X, fcTL,
+  grid, tkhd, DNL...) and refuses unknown formats / missing dimensions
+  instead of decoding blind; CLI `--scrub=false` really means no scrub,
+  same-basename outputs get `-2`/`-3` instead of overwriting (existing
+  files and symlinks included), and directory scans follow symlinks.
 - GPS findings aggregate into one META-GPS-001 per file (was one HIGH
   per GPS field — seven for a single location), graded by content:
   HIGH for real coordinates, MEDIUM for altitude/timestamp-only GPS,

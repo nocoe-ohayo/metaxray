@@ -1,7 +1,5 @@
 # MetaXray
 
-**Your photo knows where you live. MetaXray shows you exactly what it
-carries, strips it, and proves it's gone — without uploading a single byte.**
 **Your photo knows where you live. MetaXray shows everything it's carrying, strips it, and proves it's gone — zero upload.**
 
 [![CI](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml)
@@ -82,7 +80,10 @@ scrubs it, then re-audits the output with the same engine so the claim
   `parameters`, ComfyUI `prompt`/`workflow`, NovelAI, InvokeAI) get their
   own findings (`META-C2PA-011` / `META-AI-012`) with the prompt/generator
   previewed. Provenance is evidence about origin, not a leak, so Mode A
-  **keeps dedicated provenance carriers by default** — stripping them is
+  **keeps dedicated provenance carriers by default** (the manifest must
+  be a structurally valid JUMBF store and AI parameters must match a
+  real parameter structure — writing "c2pa" in a random segment earns
+  nothing) — stripping them is
   an explicit checkbox / `--strip-provenance` choice. (Provenance inside
   XMP/EXIF packets is removed with those packets; keeping the packet
   would keep any GPS in it. Mode B re-encode always drops provenance,
@@ -111,7 +112,7 @@ scrubs it, then re-audits the output with the same engine so the claim
 | `META-DEV-004` | MEDIUM | make/model/software/lens/MakerNote |
 | `META-XMP-005` | MEDIUM | XMP packets (incl. ExtendedXMP), edit history, document IDs |
 | `META-THUMB-006` | MEDIUM | embedded thumbnails (EXIF, JFIF/JFXX, MPF index, HEIF thmb items) |
-| `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; "Keep ICC" checkbox to retain) |
+| `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; "Keep ICC" retains only structurally valid profiles — a fake one is an unknown carrier) |
 | `META-TRAIL-008` | HIGH | bytes appended after EOI / IEND / RIFF / last box |
 | `META-TEXT-009` | MEDIUM | comments, free text (any unclassified text key), unknown ancillary/APPn/chunks/boxes/items, padding boxes, duplicate singleton chunks (2nd IHDR/PLTE/gAMA/VP8X/ANIM…), nonzero WebP pad/reserved bytes, pHYs (LOW) |
 | `META-UNACCOUNTED-010` | HIGH | nonzero bytes no segment/chunk/box/item extent explains (HEIC/AVIF `mdat` gaps, container leftovers, marker fill) |
@@ -228,7 +229,7 @@ history: [`CHANGELOG.md`](CHANGELOG.md).
 ## nocoe's Android security toolbox
 
 - **MetaXray** (this repo) — zero-upload image metadata audit/scrub in the browser, re-audit 100→0
-- [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — Chinese Android SDK fingerprint database + detector CLI, 56 SDKs
-- [APKHawk](https://github.com/nocoe-ohayo/apkhawk) — zero-dependency APK security scanner CLI, 30 rules, SARIF output
-- [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 13 agent skills that audit APKs like an Android security researcher
+- [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — Chinese Android SDK fingerprint database + detector CLI, 63 SDKs
+- [APKHawk](https://github.com/nocoe-ohayo/apkhawk) — zero-dependency APK security scanner CLI, 34 rules, SARIF output
+- [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 16 agent skills that audit APKs like an Android security researcher
 - [VulnTriage MCP](https://github.com/nocoe-ohayo/vulntriage-mcp) — deterministic vuln triage MCP tools: scoring / CVSS / dedupe / Jira drafts

@@ -1,5 +1,6 @@
 import type { Format, ParsedMedia, Result, Segment, Finding } from '../../types.js';
-import { ok, err, bytesPreview, asciiAt, LATIN1, newTagSink, addTag, addTags, finishTags, capWarnings } from '../../types.js';
+import { ok, err, bytesPreview, asciiAt, LATIN1, newTagSink, addTag, addTags, finishTags, capWarnings, maxDims } from '../../types.js';
+import { isIccProfile } from '../icc.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
@@ -127,6 +128,13 @@ function walk(b: Uint8Array, start: number, end: number, depth: number,
     } else if (depth < MAX_DEPTH && FULL_CONTAINERS.has(type)) {
       if (payloadEnd - payloadStart < 4) return err('TRUNCATED', `ISO-BMFF: ${type} missing version/flags`, i);
       const kids = walk(b, payloadStart + 4, payloadEnd, depth + 1, path, st);
+      if (!kids.ok) return kids;
+      node.children = kids.value;
+    } else if (depth < MAX_DEPTH && type === 'dref') {
+      // fullbox + entry_count, then url/urn child boxes. 以前不走
+      // 进去，url 里的路径字符串就这么藏着，没 finding 还不删。
+      if (payloadEnd - payloadStart < 8) return err('TRUNCATED', 'ISO-BMFF: dref truncated', i);
+      const kids = walk(b, payloadStart + 8, payloadEnd, depth + 1, path, st);
       if (!kids.ok) return kids;
       node.children = kids.value;
     } else if (depth < MAX_DEPTH && type === 'iinf') {
@@ -439,8 +447,9 @@ const allZero = (b: Uint8Array): boolean => b.every((x) => x === 0);
 const UDTA_TAGS: Record<string, string> = {
   '©xyz': 'GPSPosition', '©day': 'CreateDate', '©too': 'Software',
   '©nam': 'Artist', '©cmt': 'Comment', '©cpy': 'Copyright',
+  'aART': 'Artist', // album artist，以前在已知名单里却没人管它
 };
-const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml', 'emsg', 'c2pa']);
+const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml', 'emsg', 'c2pa', 'aART', 'prft', 'url ', 'urn ']);
 // Boxes with a known structural/rendering role, at any depth. Anything
 // else — top-level or nested in meta/moov/ipco — is an unknown carrier:
 // reported and zeroed, like free/skip. ('junk'/'wide'/'pnot' padding
@@ -701,7 +710,12 @@ const MAX_SAMPLES = 1_048_576;
 function collectSampleExtents(b: Uint8Array, roots: BoxNode[]): SampleMap {
   const extents: ItemExtent[] = [];
   for (const n of flatten(roots)) {
-    if (n.type === 'moof') return { extents: [], unmapped: true };
+    // 以前见着 moof 就说"映射不了、mdat 整体算图片"——塞个空 moof
+    // 进去，mdat 里的私货就全放行了。现在得真有 trun 带样本才算
+    // fragmented；空 moof / 没样本的 traf 不影响映射。
+    if (n.type !== 'trun') continue;
+    const p = boxPayload(b, n);
+    if (p.byteLength >= 8 && u32be(p, 4) > 0) return { extents: [], unmapped: true };
   }
   for (const trak of flatten(roots)) {
     if (trak.type !== 'trak') continue;
@@ -865,12 +879,12 @@ const uuidHex = (b: Uint8Array, n: BoxNode): string =>
 function boxProvenance(b: Uint8Array, n: BoxNode): ProvenanceHit[] {
   const payload = boxPayload(b, n);
   if (allZero(payload)) return [];
+  // 只认专用载体 + 真 JUMBF 结构。未知 box / 普通 uuid 里写
+  // c2pa 字样就是未知 carrier，报未知、scrub 删，不蹭保留。
   if (n.type === 'c2pa') return scanProvenance(payload, { dedicated: true });
-  if (n.type === 'uuid') {
-    if (uuidHex(b, n) === C2PA_UUID) return scanProvenance(payload, { dedicated: true });
-    return scanProvenance(payload);
+  if (n.type === 'uuid' && uuidHex(b, n) === C2PA_UUID) {
+    return scanProvenance(payload, { dedicated: true });
   }
-  if (isUnknownBox(n) || n.depthLimited) return scanProvenance(payload);
   return [];
 }
 
@@ -878,13 +892,62 @@ function itemProvenance(b: Uint8Array, item: HeifItem): ProvenanceHit[] {
   const cat = itemCategory(item);
   if (cat !== 'mime' && cat !== 'unknown') return [];
   const data = itemBytes(b, item);
-  if (item.contentType?.toLowerCase().includes('c2pa')) {
-    return [{
-      kind: 'c2pa', label: 'C2PA manifest (Content Credentials)',
-      preview: `item ${item.id} content_type=${item.contentType}`,
-    }];
+  if (!data || allZero(data)) return [];
+  // content_type 写个 c2pa 不算数，数据得是真 JUMBF 才保留
+  const dedicated = item.type === 'c2pa'
+    || (item.contentType?.toLowerCase().includes('c2pa') ?? false);
+  return dedicated ? scanProvenance(data, { dedicated: true }) : [];
+}
+
+// iloc 异常时 scrub 不能把图像一起清零：metadata extent 跟图片
+// extent / 结构 box 重叠的部分要留着（并报出来），只清不重叠的。
+interface Range { offset: number; length: number; itemId?: number }
+const WHOLESALE_ZERO = new Set([
+  'udta', 'uuid', 'keys', 'ilst', 'free', 'skip', 'xml ', 'bxml',
+  'c2pa', 'emsg', 'aART', 'prft', 'Exif', 'url ', 'urn ', 'colr',
+]);
+function protectedRanges(b: Uint8Array, roots: BoxNode[], items: HeifItem[],
+                         samples: SampleMap): Range[] {
+  const out: Range[] = [];
+  for (const n of flatten(roots)) {
+    if (n.type === 'TRAILING') continue;
+    out.push({ offset: n.offset, length: n.headerSize });
+    // 叶子结构 box 的 payload 也护着（ispe/hvcC/mvhd 这些）；
+    // mdat/idat 不护，item 数据本来就住那儿。
+    if (n.children.length === 0 && n.type !== 'mdat' && n.type !== 'idat'
+        && !WHOLESALE_ZERO.has(n.type) && !UDTA_TAGS[n.type] && !isUnknownBox(n)) {
+      out.push({ offset: n.offset + n.headerSize, length: n.size - n.headerSize });
+    }
   }
-  return data && !allZero(data) ? scanProvenance(data) : [];
+  for (const item of items) {
+    if (itemCategory(item) === 'image') {
+      out.push(...item.extents.map((e) => ({ ...e, itemId: item.id })));
+    }
+  }
+  out.push(...samples.extents);
+  void b;
+  return out;
+}
+const overlaps = (a: Range, c: Range): boolean =>
+  a.offset < c.offset + c.length && c.offset < a.offset + a.length;
+/** 把 r 里跟 protected 重叠的部分挖掉，返回剩下的段 */
+function subtractProtected(r: Range, prot: Range[]): Range[] {
+  let parts: Range[] = [r];
+  for (const p of prot) {
+    const next: Range[] = [];
+    for (const part of parts) {
+      if (!overlaps(part, p)) { next.push(part); continue; }
+      if (p.offset > part.offset) {
+        next.push({ offset: part.offset, length: p.offset - part.offset });
+      }
+      const pEnd = p.offset + p.length;
+      const partEnd = part.offset + part.length;
+      if (pEnd < partEnd) next.push({ offset: pEnd, length: partEnd - pEnd });
+    }
+    parts = next;
+    if (parts.length === 0) break;
+  }
+  return parts.filter((x) => x.length > 0);
 }
 
 export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
@@ -898,14 +961,19 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   const sink = newTagSink();
   const extra: Finding[] = [];
   let dimensions: ParsedMedia['dimensions'];
+  let upper: ParsedMedia['pixelUpperBound'];
   const items = collectItems(b, roots, warnings);
+  const samples = collectSampleExtents(b, roots);
+  // 顶层第一个 meta 是正主；嵌套的/第二个 meta 是 carrier
+  const legitMeta = roots.find((n) => n.type === 'meta');
 
   for (const n of flatten(roots)) {
     const unknown = isUnknownBox(n);
     const classification: Segment['classification'] =
       n.type === 'TRAILING' ? 'trailing'
       : n.type === 'mdat' ? 'image'
-      : META_BOXES.has(n.type) || unknown || n.depthLimited ? 'metadata'
+      : META_BOXES.has(n.type) || unknown || n.depthLimited
+        || (n.type === 'meta' && n !== legitMeta) ? 'metadata'
       : 'structural';
     segments.push({
       offset: n.offset, length: n.size, kind: n.type, label: n.path, classification,
@@ -943,7 +1011,13 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         }
       }
     } else if (n.type === 'c2pa' && !allZero(payload)) {
-      for (const hit of boxProvenance(b, n)) {
+      const hits = boxProvenance(b, n);
+      if (hits.length === 0) {
+        addTag(sink, { key: 'UnknownBoxc2pa',
+          value: `c2pa box without valid JUMBF manifest: ${bytesPreview(payload, 100)}`,
+          offset: n.offset, length: n.size });
+      }
+      for (const hit of hits) {
         addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: n.offset, length: n.size });
       }
     } else if (n.type === 'ftyp' || n.type === 'styp') {
@@ -959,13 +1033,68 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         if (!dimensions || w * h > dimensions.width * dimensions.height) {
           dimensions = { width: w, height: h };
         }
+        upper = maxDims(upper, w, h);
       }
     } else if (n.type === 'colr') {
       const colourType = payload.byteLength >= 4 ? fourcc(payload, 0) : '';
       if (colourType === 'prof' || colourType === 'rICC') {
-        addTag(sink, { key: 'ICCProfile', value: `${colourType} ${payload.byteLength - 4} bytes`, offset: n.offset, length: n.size });
+        if (isIccProfile(payload.subarray(4))) {
+          addTag(sink, { key: 'ICCProfile', value: `${colourType} ${payload.byteLength - 4} bytes`, offset: n.offset, length: n.size });
+        } else if (!allZero(payload)) {
+          addTag(sink, { key: 'UnknownBoxcolr',
+            value: `fake/invalid ICC in colr (${payload.byteLength - 4} bytes)`,
+            offset: n.offset, length: n.size });
+        }
       } else if (colourType !== 'nclx' && colourType !== 'nclc' && !allZero(payload)) {
         addTag(sink, { key: `UnknownBoxcolr-${colourType}`, value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
+      }
+    } else if (n.type === 'meta' && n !== legitMeta && !hasZeroedAncestor(n)) {
+      // 嵌套/重复 meta：以前在已知名单里，里面塞啥都没 finding。
+      // 正主 meta 的孩子照常处理，这个整体当 carrier。
+      if (!allZero(payload)) {
+        addTag(sink, { key: 'UnknownBoxmeta',
+          value: `nested/duplicate meta box: ${bytesPreview(payload, 120)}`,
+          offset: n.offset, length: n.size });
+      }
+    } else if (n.type === 'Exif' && !allZero(payload)) {
+      // meta 里的 Exif box（不是 item）：以前分类 metadata 却没
+      // finding、scrub 也不清，GPS 就这么留着。
+      const r = parseExif(payload, n.offset + n.headerSize);
+      addTags(sink, r.tags); warnings.push(...r.warnings);
+      for (const hit of scanProvenance(payload)) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: n.offset, length: n.size });
+      }
+      if (r.tags.length === 0) {
+        addTag(sink, { key: 'MakerNote', value: `Exif box: ${bytesPreview(payload, 80)}`, offset: n.offset, length: n.size });
+      }
+    } else if (n.type === 'prft' && !allZero(payload)) {
+      // producer reference time：NTP 时间戳，以前没人管
+      addTag(sink, { key: 'CreateDate',
+        value: `prft reference time: ${bytesPreview(payload, 60)}`,
+        offset: n.offset, length: n.size });
+    } else if ((n.type === 'url ' || n.type === 'urn ') && payload.byteLength > 4
+        && !allZero(payload.subarray(4))) {
+      // data entry 的 location 字符串（路径/URL 都可能）
+      addTag(sink, { key: 'DataEntryUrl',
+        value: bytesPreview(payload.subarray(4), 160),
+        offset: n.offset, length: n.size });
+    } else if (n.type === 'clap' && payload.byteLength >= 16) {
+      const dw = u32be(payload, 4); const dh = u32be(payload, 12);
+      if (dw > 0 && dh > 0) {
+        upper = maxDims(upper, Math.ceil(u32be(payload, 0) / dw),
+          Math.ceil(u32be(payload, 8) / dh));
+      }
+    } else if (n.type === 'stsd' && payload.byteLength >= 8) {
+      // sample entry 里的 width/height 也是尺寸声明
+      let o = 8;
+      while (o + 36 <= payload.byteLength) {
+        const size = u32be(payload, o);
+        if (size < 8 || o + size > payload.byteLength) break;
+        const t = fourcc(payload, o + 4);
+        if (['hvc1', 'hev1', 'hvt1', 'av01', 'avc1', 'mp4v'].includes(t)) {
+          upper = maxDims(upper, u16be(payload, o + 32), u16be(payload, o + 34));
+        }
+        o += size;
       }
     } else if (n.type === 'emsg') {
       // Event message boxes carry free text (scheme/value strings).
@@ -981,6 +1110,12 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       if (payload.byteLength >= 1) addTag(sink, { key: 'Rotation', value: `${(payload[0]! & 0x03) * 90}deg`, offset: n.offset, length: n.size });
     } else if (n.type === 'mvhd' || n.type === 'tkhd' || n.type === 'mdhd') {
       macTimeTag(b, n, sink);
+      if (n.type === 'tkhd' && payload.byteLength >= 8) {
+        // tkhd 尾巴 width/height 是 16.16 定点，ispe 写小了它可不小
+        const w = u32be(payload, payload.byteLength - 8) / 65536;
+        const h = u32be(payload, payload.byteLength - 4) / 65536;
+        upper = maxDims(upper, Math.ceil(w), Math.ceil(h));
+      }
     } else if (n.type === 'uuid') {
       const uuid = uuidHex(b, n);
       const hits = boxProvenance(b, n);
@@ -1037,8 +1172,46 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   }
 
   // Items: Exif/XMP/text/thumbnail payloads live in mdat/idat via iloc.
+  const prot = protectedRanges(b, roots, items, samples);
+  const mdatIdat: Range[] = [];
+  for (const n of flatten(roots)) {
+    if (n.type === 'mdat' || n.type === 'idat') {
+      mdatIdat.push({ offset: n.offset + n.headerSize, length: n.size - n.headerSize });
+    }
+  }
   for (const item of items) {
     const cat = itemCategory(item);
+    // grid/iovl 的输出尺寸写在 item 数据里，ispe 可以写得比它小
+    if (item.type === 'grid' || item.type === 'iovl') {
+      const d = itemBytes(b, item);
+      if (d && d.byteLength >= 8) {
+        const wide = (d[1]! & 1) !== 0;
+        const at = item.type === 'grid' ? 4 : 10;
+        const need = at + (wide ? 8 : 4);
+        if (d.byteLength >= need) {
+          const w = wide ? u32be(d, at) : u16be(d, at);
+          const h = wide ? u32be(d, at + 4) : u16be(d, at + 2);
+          upper = maxDims(upper, w, h);
+          if (!dimensions) dimensions = { width: w, height: h };
+        }
+      }
+    }
+    // iloc extent 跑到 mdat/idat 外面、或跟图片/结构重叠：异常。
+    // scrub 只清不重叠的部分，这里先报出来，免得清完还报 clean。
+    for (const e of item.extents) {
+      if (e.length === 0) continue;
+      const inside = mdatIdat.some((r) =>
+        e.offset >= r.offset && e.offset + e.length <= r.offset + r.length);
+      const hitsProt = cat !== 'image'
+        && prot.some((r) => r.itemId !== item.id && overlaps(e, r));
+      if (!inside || hitsProt) {
+        addTag(sink, { key: `UnknownBoxitem-${item.type}`,
+          value: `${item.type} item ${item.id} extent @${e.offset}+${e.length} `
+            + (!inside ? 'outside mdat/idat' : 'overlaps image/structural data'),
+          offset: e.offset, length: e.length });
+        break;
+      }
+    }
     if (item.itemName) {
       addTag(sink, { key: 'ItemName', value: item.itemName,
         offset: item.nameOffset ?? 0, length: item.nameLength ?? item.itemName.length });
@@ -1133,9 +1306,18 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     }
   }
 
-  const samples = collectSampleExtents(b, roots);
   if (samples.unmapped) {
     warnings.push('ISO-BMFF: sample layout not mappable (fragmented or inconsistent tables); mdat accounted wholesale, gaps unproven');
+  }
+  const hasImageData = items.some((it) => itemCategory(it) === 'image'
+      && it.extents.some((e) => e.length > 0))
+    || samples.extents.length > 0
+    || [...flatten(roots)].some((n) => n.type === 'mdat' && n.size > n.headerSize);
+  if (!hasImageData) {
+    extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+      offset: 0, length: 0, key: 'MissingImageData',
+      preview: 'no image item/sample data in mdat/idat',
+      remediation: 'Not a complete HEIC/AVIF; do not share as a photo' });
   }
   const coverage = computeCoverage(b, heicCoverageIntervals(b, roots, items, samples));
   const unaccounted = unaccountedFinding(coverage);
@@ -1152,9 +1334,9 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     if (types.has('av01') && !types.has('hvc1') && !types.has('hev1')) format = 'avif';
     else if ((types.has('hvc1') || types.has('hev1')) && !types.has('av01')) format = 'heic';
   }
-  return ok(dimensions
-    ? { format, dimensions, segments, tags, findings, warnings: capped, coverage }
-    : { format, segments, tags, findings, warnings: capped, coverage });
+  return ok({ format, segments, tags, findings, warnings: capped, coverage,
+    ...(dimensions ? { dimensions } : {}),
+    ...(upper ? { pixelUpperBound: upper } : {}) });
 }
 
 // ---- lossless scrub plan ---------------------------------------------------
@@ -1181,6 +1363,9 @@ export function planIsobmffScrub(
     if (length > 0) { zeroRanges.push({ offset, length, label }); removed.push(label); }
   };
   const items = collectItems(b, roots, warnings);
+  const samplesEarly = collectSampleExtents(b, roots);
+  const prot = protectedRanges(b, roots, items, samplesEarly);
+  const legitMeta = roots.find((n) => n.type === 'meta');
 
   for (const item of items) {
     if (item.nameOffset !== undefined && item.nameLength) {
@@ -1206,15 +1391,27 @@ export function planIsobmffScrub(
       continue;
     }
     for (const e of item.extents) {
-      if (e.offset + e.length <= b.byteLength) zero(e.offset, e.length, `${item.type}-item`);
-      else warnings.push(`HEIF ${item.type} item extent out of bounds; not scrubbed`);
+      if (e.offset + e.length > b.byteLength) {
+        warnings.push(`HEIF ${item.type} item extent out of bounds; not scrubbed`);
+        continue;
+      }
+      // iloc 指歪了跟图片/结构重叠时，只清不重叠的那部分。
+      // 以前整段清零，Exif extent 盖住图片 extent 就把图也抹了。
+      // 同 ID 重复声明（Exif+hvc1）是文件本身坏了，extent 分不清
+      // 谁是谁，隐私优先照清；护的是别的 item 的图片数据。
+      const parts = subtractProtected(e, prot.filter((r) => r.itemId !== item.id));
+      const kept = e.length - parts.reduce((a, x) => a + x.length, 0);
+      if (kept > 0) {
+        warnings.push(`HEIF ${item.type} item ${item.id}: extent overlaps image/structural data; ${kept} byte(s) left untouched rather than destroying the image`);
+      }
+      for (const part of parts) zero(part.offset, part.length, `${item.type}-item`);
     }
   }
   for (const r of idatLeftover(b, roots, items)) zero(r.offset, r.length, 'idat-leftover');
   // Byte coverage: gaps inside mdat/idat that no item or sample
   // extent references are zeroed in place (offsets must not shift).
   // Full range list here, not the report's capped one.
-  const samples = collectSampleExtents(b, roots);
+  const samples = samplesEarly;
   if (samples.unmapped) {
     warnings.push('ISO-BMFF: sample layout not mappable; mdat gaps left untouched rather than zeroing unmapped frame data');
   }
@@ -1238,9 +1435,14 @@ export function planIsobmffScrub(
       truncateTo = n.offset; removed.push('TRAILING');
     } else if (n.type === 'TRAILING') {
       zero(n.offset, n.size, 'nested-trailing');
+    } else if (n.type === 'url ' || n.type === 'urn ') {
+      // flags 留着（自包含标记），只清 location 字符串
+      zero(n.offset + n.headerSize + 4, n.size - n.headerSize - 4, n.type.trim());
     } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst' || n.type === 'keys'
         || n.type === 'xml ' || n.type === 'bxml' || n.type === 'c2pa'
         || n.type === 'free' || n.type === 'skip' || n.type === 'emsg' || UDTA_TAGS[n.type]
+        || n.type === 'Exif' || n.type === 'prft'
+        || (n.type === 'meta' && n !== legitMeta)
         || isUnknownBox(n) || n.depthLimited) {
       if (keepProvenance && boxProvenance(b, n).length > 0) {
         warnings.push(`Provenance box ${n.type} kept (your choice; strip provenance to remove it).`);
@@ -1254,9 +1456,11 @@ export function planIsobmffScrub(
       const payload = boxPayload(b, n);
       const colourType = payload.byteLength >= 4 ? fourcc(payload, 0) : '';
       if (colourType === 'prof' || colourType === 'rICC') {
-        if (!keepIcc) {
+        if (!keepIcc || !isIccProfile(payload.subarray(4))) {
           zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
-          warnings.push('ICC profile (colr) zeroed; colors may shift.');
+          warnings.push(keepIcc
+            ? 'colr ICC failed validation (fake profile?); zeroed despite keepIcc.'
+            : 'ICC profile (colr) zeroed; colors may shift.');
         }
       } else if (colourType !== 'nclx' && colourType !== 'nclc') {
         zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');

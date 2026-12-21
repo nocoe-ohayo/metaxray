@@ -19,6 +19,8 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   { re: /(ICC|iCCP)/i, ruleId: 'META-ICC-007', severity: 'LOW', remediation: 'Drop ICC profile (may shift colors)' },
   // pHYs is just DPI, but Mode A deletes it, so report it (LOW) too.
   { re: /^pHYs$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip pHYs density chunk' },
+  // CRC 对不上 = 内容不可信，不能当干净文件放行
+  { re: /^CrcMismatch/, ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH', remediation: 'Scrub rewrites chunk CRCs; verify image decodes' },
   // Free text is where people paste addresses, names and serials by hand.
   { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad)/i,
     ruleId: 'META-TEXT-009', severity: 'MEDIUM', remediation: 'Strip free-text / unknown metadata carriers' },

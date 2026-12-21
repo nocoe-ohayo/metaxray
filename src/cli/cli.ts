@@ -43,6 +43,8 @@ export interface CliDeps {
   readFile(path: string): Promise<Uint8Array>;
   writeFile(path: string, data: Uint8Array): Promise<void>;
   ensureDir(path: string): Promise<void>;
+  /** 输出路径是否已存在（symlink 本身也算）。没有就只靠本轮去重。 */
+  exists?(path: string): Promise<boolean>;
   isDirectory(path: string): Promise<boolean>;
   /** Recursive image-file listing for a directory argument. */
   listFiles(dir: string): Promise<string[]>;
@@ -98,6 +100,7 @@ export function parseArgs(argv: string[]):
   const args = [...argv];
   if (args[0] === 'scan') args.shift();
   let onlyFiles = false;
+  let scrubExplicit = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (onlyFiles || !arg.startsWith('-') || arg === '-') {
@@ -114,16 +117,46 @@ export function parseArgs(argv: string[]):
       i++;
       return next;
     };
+    // 布尔 flag 带 =false/0/no 得真的关掉。以前 --scrub=false
+    // 照样 scrub，inline 值直接被无视了，坑。
+    const boolVal = (): boolean | null => {
+      if (inline === undefined) return true;
+      const v = inline.slice(1).toLowerCase();
+      if (['true', '1', 'yes'].includes(v)) return true;
+      if (['false', '0', 'no'].includes(v)) return false;
+      return null;
+    };
+    const boolOrErr = (): boolean | { error: string } => {
+      const v = boolVal();
+      return v === null ? { error: `${flag} takes true/false, got ${inline!.slice(1)}` } : v;
+    };
     switch (flag) {
       case '--': onlyFiles = true; break;
-      case '-h': case '--help': return { ok: true, help: true };
-      case '-v': case '--version': return { ok: true, version: true };
-      case '--json': options.json = true; break;
-      case '--scrub': options.scrub = true; break;
-      case '--keep-icc': options.keepIcc = true; break;
-      case '--strip-provenance': options.stripProvenance = true; break;
-      case '--keep-provenance': options.stripProvenance = false; break;
-      case '-q': case '--quiet': options.quiet = true; break;
+      case '-h': case '--help': {
+        const v = boolOrErr();
+        if (typeof v !== 'boolean') return { ok: false, error: v.error };
+        if (v) return { ok: true, help: true };
+        break;
+      }
+      case '-v': case '--version': {
+        const v = boolOrErr();
+        if (typeof v !== 'boolean') return { ok: false, error: v.error };
+        if (v) return { ok: true, version: true };
+        break;
+      }
+      case '--json': case '--scrub': case '--keep-icc':
+      case '--strip-provenance': case '--keep-provenance':
+      case '-q': case '--quiet': {
+        const v = boolOrErr();
+        if (typeof v !== 'boolean') return { ok: false, error: v.error };
+        if (flag === '--json') options.json = v;
+        else if (flag === '--scrub') { options.scrub = v; scrubExplicit = true; }
+        else if (flag === '--keep-icc') options.keepIcc = v;
+        else if (flag === '--strip-provenance') options.stripProvenance = v;
+        else if (flag === '--keep-provenance') options.stripProvenance = !v;
+        else options.quiet = v;
+        break;
+      }
       case '--fail-on': {
         const v = value()?.toLowerCase();
         if (v !== 'high' && v !== 'medium' && v !== 'low' && v !== 'never') {
@@ -144,7 +177,8 @@ export function parseArgs(argv: string[]):
         const v = value();
         if (!v) return { ok: false, error: '--out-dir needs a directory path' };
         options.outDir = v;
-        options.scrub = true;
+        // --scrub=false 明说了不 scrub，out-dir 不能又给打开
+        if (!scrubExplicit) options.scrub = true;
         break;
       }
       default:
@@ -169,6 +203,7 @@ interface FileResult {
     postScrubScore: number;
     retainedFindings: Finding[];
     highRiskCleared: boolean;
+    integrityVerified: boolean;
   };
   error?: { code: string; message: string };
 }
@@ -179,8 +214,61 @@ const baseName = (path: string): string =>
 const joinPath = (dir: string, name: string): string =>
   dir.endsWith('/') || dir.endsWith('\\') ? `${dir}${name}` : `${dir}/${name}`;
 
+// 目录递归收集图片。symlink 要跟：以前 Dirent.isFile() 对 symlink
+// 是 false，链接进来的照片全被静默跳过。目录 symlink 防环
+// （realpath 记一下），坏链跳过。
+export interface DirEntryLike {
+  name: string;
+  isDirectory(): boolean;
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+}
+export interface ListFsLike {
+  readdir(dir: string): Promise<DirEntryLike[]>;
+  stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
+  realpath?(path: string): Promise<string>;
+}
+const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif)$/i;
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'dist-cli']);
+export async function collectImageFiles(
+  dir: string, fs: ListFsLike,
+): Promise<string[]> {
+  const out: string[] = [];
+  const seenDirs = new Set<string>();
+  const walk = async (current: string): Promise<void> => {
+    if (fs.realpath) {
+      try {
+        const real = await fs.realpath(current);
+        if (seenDirs.has(real)) return;
+        seenDirs.add(real);
+      } catch { return; }
+    }
+    const entries = await fs.readdir(current);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const path = current.endsWith('/') ? `${current}${entry.name}` : `${current}/${entry.name}`;
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink()) {
+        try {
+          const st = await fs.stat(path);
+          isDir = st.isDirectory(); isFile = st.isFile();
+        } catch { continue; } // 坏链
+      }
+      if (isDir) {
+        if (!SKIP_DIRS.has(entry.name)) await walk(path);
+      } else if (isFile && IMAGE_EXT.test(entry.name)) {
+        out.push(path);
+      }
+    }
+  };
+  await walk(dir);
+  return out;
+}
+
 async function processFile(
   file: string, options: CliOptions, deps: CliDeps,
+  claimedOutputs: Set<string>,
 ): Promise<FileResult> {
   let bytes: Uint8Array;
   try {
@@ -201,10 +289,23 @@ async function processFile(
   if (!scrubbed.ok) return { ...result, ok: false, error: scrubbed.error };
   const receipt = await verify(report, scrubbed.value.bytes);
   if (!receipt.ok) return { ...result, ok: false, error: receipt.error };
+  if (!receipt.value.integrity_verified) {
+    // 输出坏了就报错、不写文件，别报 ok
+    return { ...result, ok: false, error: { code: 'MALFORMED',
+      message: 'scrub output failed integrity check (structural damage); not written' } };
+  }
   const outDir = options.outDir ?? 'metaxray-sanitized';
   const stem = baseName(file).replace(/\.[^.]*$/, '') || 'sanitized';
   // Extension follows the actual format: AVIF in -> .avif out.
-  const output = joinPath(outDir, `${stem}.sanitized.${formatExtension(report.format)}`);
+  // 同名不覆盖：a/photo.jpg 和 b/photo.jpg 各一份，输出目录里
+  // 已有的文件（包括 symlink）也不动，自动加 -2/-3。
+  const ext = formatExtension(report.format);
+  let output = joinPath(outDir, `${stem}.sanitized.${ext}`);
+  for (let n = 2; claimedOutputs.has(output)
+      || (deps.exists ? await deps.exists(output) : false); n++) {
+    output = joinPath(outDir, `${stem}.sanitized-${n}.${ext}`);
+  }
+  claimedOutputs.add(output);
   try {
     await deps.ensureDir(outDir);
     await deps.writeFile(output, scrubbed.value.bytes);
@@ -218,6 +319,7 @@ async function processFile(
     postScrubScore: receipt.value.post_scrub_residual_score,
     retainedFindings: receipt.value.retained_findings,
     highRiskCleared: receipt.value.high_risk_cleared,
+    integrityVerified: receipt.value.integrity_verified,
   };
   return result;
 }
@@ -305,8 +407,9 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   }
 
   const results: FileResult[] = [];
+  const claimedOutputs = new Set<string>();
   for (const file of files) {
-    results.push(await processFile(file, options, deps));
+    results.push(await processFile(file, options, deps, claimedOutputs));
   }
   const anyError = results.some((r) => !r.ok);
   const anyOver = results.some((r) => r.ok && r.report && exceedsThreshold(

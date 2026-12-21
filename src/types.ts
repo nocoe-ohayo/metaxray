@@ -30,6 +30,8 @@ export interface Segment {
    *  default — provenance is the user's call, not an automatic delete —
    *  and strips it only when keepProvenance is false. */
   provenance?: boolean;
+  /** 真·ICC（结构验过），keepIcc 才留。光写个 ICC_PROFILE 前缀不算。 */
+  icc?: boolean;
 }
 export interface ByteRange { offset: number; length: number }
 /**
@@ -62,6 +64,10 @@ export interface Finding {
 export interface ParsedMedia {
   format: Format;
   dimensions?: { width: number; height: number };
+  // 所有能看到的尺寸声明里最大的一块（重复 SOF/VP8X、fcTL、grid、
+  // tkhd 这些都算）。dimensions 是给人看的主尺寸，这个是给 Mode B
+  // 解码前拦人的——小尺寸打头阵、大尺寸藏后面不能绕过 40MP。
+  pixelUpperBound?: { width: number; height: number };
   segments: Segment[]; tags: Tag[]; findings: Finding[]; warnings: string[];
   coverage: ByteCoverage;
 }
@@ -79,6 +85,13 @@ export interface AuditReport {
   warnings: string[];
   /** min(100, 35*HIGH + 15*MEDIUM + 5*LOW) */
   residual_score: number;
+}
+/** 尺寸上界取面积大的那个，w/h 有一个是 0 就别来凑数了 */
+export function maxDims(
+  cur: { width: number; height: number } | undefined, w: number, h: number,
+): { width: number; height: number } | undefined {
+  if (!(w > 0) || !(h > 0)) return cur;
+  return !cur || w * h > cur.width * cur.height ? { width: w, height: h } : cur;
 }
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 // Bounded parsing (I3): a 1 MiB file of empty COM/tEXt chunks must not
@@ -98,6 +111,7 @@ export function pushSegment(segments: Segment[], seg: Segment): boolean {
   // not merge: keepIcc treats them differently).
   if (last && last.kind === seg.kind && !seg.kind.startsWith('APP')
       && !seg.provenance && !last.provenance
+      && !seg.duplicate && !last.duplicate && !seg.icc && !last.icc
       && last.classification === seg.classification
       && last.offset + last.length === seg.offset) {
     last.length += seg.length;

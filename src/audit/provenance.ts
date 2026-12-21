@@ -23,6 +23,10 @@ export interface ProvenanceHit {
   label: string;
   /** Bounded preview of what was found (prompt start, generator, ...). */
   preview: string;
+  // 结构对得上才 true（真参数块 / 真 JUMBF）。光靠 chunk 名叫
+  // "parameters"、值里提一句工具名这种，报可以，scrub 默认保留不行
+  // ——不然随便塞段私货、改个名就洗白了。
+  structured?: boolean;
 }
 
 /** Scan at most this much of a carrier; manifest/prompt markers live at
@@ -153,33 +157,89 @@ function aiHit(text: string, key: string | undefined): ProvenanceHit | null {
   // Key-aware fallbacks: the chunk key is the convention, the value
   // may be compressed (zTXt) or a bare tool name (Software=NovelAI).
   if (lowerKey && AI_TEXT_KEYS.has(lowerKey) && text.trim().length > 0) {
+    // 只有名字像：内容验不出来就不给保留资格，scrub 当普通文本删
     return {
-      kind: 'ai',
+      kind: 'ai', structured: false,
       label: `AI generation parameters ("${key}" text)`,
       preview: previewText(text.replace(/\s+/g, ' ').trim(), 120),
     };
   }
   if (lowerKey && /^(software|creator|creatortool|generator|tool)$/.test(lowerKey)
       && AI_TOOL.test(text)) {
+    // 值就是工具名本身（短）才算签名；后面拖一串私货的不算
+    const v = text.trim();
     return {
-      kind: 'ai',
+      kind: 'ai', structured: v.length <= 40,
       label: 'AI generation tool signature',
-      preview: `${key}=${previewText(text.trim(), 80)}`,
+      preview: `${key}=${previewText(v, 80)}`,
     };
   }
   if (/\bfooocus\b/i.test(text) && /prompt/i.test(text)) {
-    return { kind: 'ai', label: 'Fooocus generation parameters', preview: snippet(text, text.search(/fooocus/i)) };
+    return { kind: 'ai', structured: false, label: 'Fooocus generation parameters', preview: snippet(text, text.search(/fooocus/i)) };
   }
   return null;
+}
+
+// JUMBF 结构校验。以前 dedicated 载体里只要出现 "jumb"/"c2pa" 字样
+// 就当 manifest 保留——APP11 里写一句 c2pa + 私货就能过 scrub，
+// 这哪行。现在得是真盒子：顶层 jumb、里面 jumd（uuid/label 指明
+// c2pa），盒子一个挨一个正好铺满，不多不少。
+export function isJumbfManifest(data: Uint8Array, jpegApp11 = false): boolean {
+  let b = data;
+  // JPEG APP11 的 payload 以 "JP" 开头，后面才是 JUMBF 盒子
+  if (jpegApp11 && b.byteLength >= 2 && b[0] === 0x4a && b[1] === 0x50) b = b.subarray(2);
+  if (b.byteLength < 16) return false;
+  let boxes = 0;
+  const walk = (start: number, end: number, depth: number): string[] | null => {
+    const types: string[] = [];
+    let i = start;
+    while (i < end) {
+      if (end - i < 8 || ++boxes > 512) return null;
+      let size = ((b[i]! << 24) | (b[i + 1]! << 16) | (b[i + 2]! << 8) | b[i + 3]!) >>> 0;
+      const type = LATIN1.decode(b.subarray(i + 4, i + 8));
+      if (!/^[\x20-\x7e]{4}$/.test(type)) return null;
+      let header = 8;
+      if (size === 1) { // largesize
+        if (end - i < 16) return null;
+        const hi = ((b[i + 8]! << 24) | (b[i + 9]! << 16) | (b[i + 10]! << 8) | b[i + 11]!) >>> 0;
+        const lo = ((b[i + 12]! << 24) | (b[i + 13]! << 16) | (b[i + 14]! << 8) | b[i + 15]!) >>> 0;
+        if (hi > 0x1fffff) return null;
+        size = hi * 2 ** 32 + lo; header = 16;
+      } else if (size === 0) size = end - i;
+      if (size < header || i + size > end) return null;
+      types.push(type);
+      if (type === 'jumb' && depth < 4) {
+        const kids = walk(i + header, i + size, depth + 1);
+        if (!kids) return null;
+        types.push(...kids.map((k) => `jumb/${k}`));
+      }
+      if (type === 'jumd') {
+        // jumd: uuid(16) + toggles(1) + label\0... uuid 前四字节或
+        // label 里得能看出是 c2pa 的，不然就是个普通 JUMBF 盒子
+        const p = b.subarray(i + header, i + size);
+        if (p.byteLength < 17) return null;
+        const uuidHead = LATIN1.decode(p.subarray(0, 4));
+        const label = LATIN1.decode(p.subarray(17, Math.min(p.byteLength, 17 + 128)));
+        if (uuidHead !== 'c2pa' && !/c2pa/i.test(label)) return null;
+        types.push('jumd-c2pa');
+      }
+      i += size;
+    }
+    return i === end ? types : null;
+  };
+  const types = walk(0, b.byteLength, 0);
+  if (!types) return false;
+  return types.includes('jumb') && types.includes('jumb/jumd')
+    && types.some((t) => t.endsWith('jumd-c2pa'));
 }
 
 export interface ProvenanceScanOptions {
   /** Text-chunk / tag key the bytes were stored under, when known. */
   key?: string;
-  /** The container itself is a provenance carrier (JPEG APP11 JUMBF,
-   *  PNG caBX, ISOBMFF C2PA uuid box): a JUMBF/c2pa label inside is
-   *  enough, no strong manifest marker required. */
-  dedicated?: boolean;
+  // 容器本身是 provenance 专用载体（APP11/caBX/C2PA uuid）时传。
+  // 注意：传了也得过 JUMBF 结构校验，光有字样不算 manifest。
+  // 'jpeg' = APP11，payload 带 JP 前缀。
+  dedicated?: boolean | 'jpeg';
 }
 
 /**
@@ -192,16 +252,23 @@ export function scanProvenance(
   const text = LATIN1.decode(data.subarray(0, MAX_SCAN_BYTES));
   const hits: ProvenanceHit[] = [];
   let c2pa = c2paHit(text);
-  if (!c2pa && opts.dedicated && /(jumb|c2pa)/i.test(text)) {
-    const at = text.search(/(jumb|c2pa)/i);
-    c2pa = {
-      kind: 'c2pa',
-      label: 'C2PA manifest (Content Credentials)',
-      preview: `JUMBF provenance box · ${snippet(text, at, 90)}`,
-    };
+  if (opts.dedicated) {
+    // 专用载体：结构是真 JUMBF 才认。里面写满 c2pa.manifest 字样
+    // 但不是盒子结构的，是冒充——不报 provenance，调用方按未知
+    // carrier 报 + 删，免得保留逻辑被字样骗过去。
+    if (!isJumbfManifest(data, opts.dedicated === 'jpeg')) c2pa = null;
+    else if (!c2pa) {
+      c2pa = {
+        kind: 'c2pa',
+        label: 'C2PA manifest (Content Credentials)',
+        preview: 'JUMBF manifest store (box structure verified)',
+      };
+    }
+    if (c2pa) c2pa.structured = true;
   }
   if (c2pa) hits.push(c2pa);
   const ai = aiHit(text, opts.key);
+  if (ai && ai.structured === undefined) ai.structured = true;
   // A C2PA manifest that declares AI generation already says so in its
   // preview; a second AI finding for the same bytes would double-count.
   if (ai && !(c2pa && /digitalSourceType/i.test(ai.label))) hits.push(ai);

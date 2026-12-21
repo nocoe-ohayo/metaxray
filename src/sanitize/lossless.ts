@@ -1,6 +1,8 @@
 import type { Result } from '../types.js';
-import { ok } from '../types.js';
+import { ok, err } from '../types.js';
 import { parseMedia } from '../audit/index.js';
+import { rstAnomalies } from '../audit/formats/jpeg.js';
+import { structuralDamage } from '../verify/verify.js';
 import { VP8X_FLAG, VP8X_RESERVED_FLAG_MASK } from '../audit/formats/webp.js';
 import { planIsobmffScrub } from '../audit/formats/isobmff.js';
 import { crc32 } from '../audit/formats/png.js';
@@ -121,8 +123,32 @@ function cleanWebpChunk(b: Uint8Array, s: Segment): Uint8Array {
   return out;
 }
 
-/** Mode A: byte-level structural scrubbing; pixel bitstream untouched. */
+/**
+ * Mode A: byte-level structural scrubbing; pixel bitstream untouched.
+ * 出口自检：输出重新 parse，结构坏了就报错，不许拿损坏的输出
+ * 报 ok（以前就是这么报的）。输入本身缺 EOI/IEND、CRC 错的，
+ * scrub 会修（补标记/重算 CRC）并在 warnings 里说。
+ */
 export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessResult> {
+  const r = scrubInner(b, opts);
+  if (!r.ok) return r;
+  const again = parseMedia(r.value.bytes);
+  if (!again.ok) {
+    return err('MALFORMED', `scrub output does not re-parse: ${again.error.message}`);
+  }
+  const damage = structuralDamage(again.value);
+  const noImage = damage.some((d) =>
+    /no scan data|no IDAT|no image chunk|no mdat payload|no SOF/.test(d));
+  if (noImage) {
+    return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
+  }
+  if (damage.length > 0) {
+    r.value.warnings.push(`Scrub output still has structural damage: ${damage.join('; ')}`);
+  }
+  return r;
+}
+
+function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessResult> {
   const parsed = parseMedia(b);
   if (!parsed.ok) return parsed;
   const p = parsed.value;
@@ -149,15 +175,19 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const keep: Uint8Array[] = [];
 
   if (p.format === 'jpeg') {
+    let dri = 0;
     for (const s of p.segments) {
+      if (s.kind === 'FFDD' && s.length >= 6) {
+        dri = (b[s.offset + 4]! << 8) | b[s.offset + 5]!;
+      }
       // Kept: JFIF APP0 / Adobe APP14 in canonical form (classification
       // 'image'), image/structural segments, and — only with keepIcc —
       // APP2 segments that are actually ICC_PROFILE. Everything the
       // parser classified metadata/trailing drops, unknown markers and
       // inter-scan APPn included. Malformed fixed-form segments are
       // rebuilt canonical when a trustworthy prefix exists.
-      const keepApp2Icc = opts.keepIcc && s.kind === 'APP2'
-        && (s.preview ?? '').startsWith('ICC_PROFILE');
+      // keepIcc 只留验过结构的 ICC，假的照删
+      const keepApp2Icc = opts.keepIcc && s.kind === 'APP2' && s.icc === true;
       if (s.classification === 'metadata' && keepProvenance && s.provenance) {
         keep.push(b.subarray(s.offset, s.offset + s.length));
         continue;
@@ -169,7 +199,34 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
         continue;
       }
       if (s.classification === 'trailing') { removed.push(s.kind); continue; }
+      if (s.kind === 'SCAN') {
+        // RST 序号改回 0..7 轮转；没 DRI 的 RST 直接删。
+        // 重启点不动，只动号——藏在序号里的 bit 就没了。
+        const bad = rstAnomalies(b, s.offset, s.offset + s.length, dri);
+        if (bad.length === 0) { keep.push(b.subarray(s.offset, s.offset + s.length)); continue; }
+        const parts: Uint8Array[] = [];
+        let cursor = s.offset;
+        for (const a of bad) {
+          if (a.expected === null) {
+            parts.push(b.subarray(cursor, a.offset));
+            cursor = a.offset + 2;
+          } else {
+            parts.push(b.subarray(cursor, a.offset + 1),
+              new Uint8Array([0xd0 + a.expected]));
+            cursor = a.offset + 2;
+          }
+        }
+        parts.push(b.subarray(cursor, s.offset + s.length));
+        keep.push(concat(parts));
+        removed.push('RST-sequence');
+        continue;
+      }
       keep.push(b.subarray(s.offset, s.offset + s.length));
+    }
+    if (!p.segments.some((x) => x.kind === 'EOI')) {
+      keep.push(new Uint8Array([0xff, 0xd9]));
+      warnings.push('Input had no EOI (truncated?); scrub appended EOI.');
+      removed.push('EOI-appended');
     }
     // Marker fill bytes / dangling bytes belong to no segment, so
     // rebuilding from segments already drops them; say so.
@@ -183,7 +240,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       // never kept via keepIcc — the first copy already stands.
       if (s.duplicate) { removed.push(s.kind); continue; }
       if (keepProvenance && s.provenance) {
-        keep.push(b.subarray(s.offset, s.offset + s.length));
+        keep.push(pngChunk(s.kind, b.subarray(s.offset + 8, s.offset + s.length - 4)));
         continue;
       }
       // Malformed critical chunks are rebuilt canonical (IHDR first 13,
@@ -200,9 +257,21 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
         continue;
       }
       const drop = s.classification === 'trailing' || dropKinds.has(s.kind)
-        || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'iCCP'));
+        || (s.classification === 'metadata'
+          && !(opts.keepIcc && s.kind === 'iCCP' && s.icc === true));
       if (drop) { removed.push(s.kind); continue; }
-      keep.push(b.subarray(s.offset, s.offset + s.length));
+      if (s.kind === 'SIGNATURE') { keep.push(b.subarray(s.offset, s.offset + s.length)); continue; }
+      // 留下的 chunk 一律重算 CRC：输入 CRC 错的，输出修好；
+      // 数据一个字节不动。
+      keep.push(pngChunk(s.kind, b.subarray(s.offset + 8, s.offset + s.length - 4)));
+    }
+    if (!p.segments.some((x) => x.kind === 'IEND')) {
+      keep.push(pngChunk('IEND', new Uint8Array(0)));
+      warnings.push('Input had no IEND (truncated?); scrub appended IEND.');
+      removed.push('IEND-appended');
+    }
+    if (p.warnings.some((w) => w.includes('CRC mismatch'))) {
+      warnings.push('Input had CRC mismatch(es); chunk CRCs rewritten (data unchanged).');
     }
     if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
     return ok({ bytes: concat(keep), removedSegments: removed, warnings });
@@ -236,8 +305,10 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       for (let k = idx + 1; k < segs.length && segs[k]!.kind.startsWith('ANMF/'); k++) {
         const sub = segs[k]!;
         const subKind = sub.kind.slice(5);
-        const dropSub = sub.duplicate || dropKinds.has(subKind)
-          || (sub.classification === 'metadata' && !(opts.keepIcc && subKind === 'ICCP')
+        const dropSub = sub.duplicate
+          || (dropKinds.has(subKind) && !(opts.keepIcc && subKind === 'ICCP' && sub.icc))
+          || (sub.classification === 'metadata'
+            && !(opts.keepIcc && subKind === 'ICCP' && sub.icc)
             && !(keepProvenance && sub.provenance));
         if (dropSub) { removed.push(sub.kind); continue; }
         subs.push(cleanWebpChunk(b, sub));
@@ -252,7 +323,9 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       if (s.kind === 'VP8X' && data.byteLength >= 1) {
         let flags = data[0]!;
         flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP & ~VP8X_RESERVED_FLAG_MASK;
-        if (dropKinds.has('ICCP')) flags &= ~VP8X_FLAG.ICC;
+        // ICC flag 只在真 ICC 真留下了才留，假 ICCP 被删 flag 也清
+        const iccKept = opts.keepIcc && segs.some((x) => x.kind === 'ICCP' && x.icc);
+        if (!iccKept) flags &= ~VP8X_FLAG.ICC;
         data[0] = flags;
         // Reserved payload bytes 1-3 must be zero.
         for (let k = 1; k < Math.min(4, data.byteLength); k++) data[k] = 0;
@@ -261,8 +334,9 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       chunks.push(riffChunk(s.kind === 'VP8X' ? 'VP8X' : 'ANIM', data));
       continue;
     }
-    if (dropKinds.has(s.kind)
-        || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'ICCP')
+    if ((dropKinds.has(s.kind) && !(opts.keepIcc && s.kind === 'ICCP' && s.icc))
+        || (s.classification === 'metadata'
+          && !(opts.keepIcc && s.kind === 'ICCP' && s.icc)
           && !(keepProvenance && s.provenance))) {
       removed.push(s.kind); continue;
     }

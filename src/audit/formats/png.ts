@@ -1,5 +1,6 @@
 import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
-import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
+import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, maxDims, MAX_SEGMENTS } from '../../types.js';
+import { isIccProfile, inflateZlib } from '../icc.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
@@ -79,12 +80,67 @@ const SINGLETON = new Set([
 ]);
 const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && type.charCodeAt(0) <= 0x7a;
 
+// tEXt/iTXt/zTXt 取值。压缩的真解开再看（有上限），解不开就当
+// 普通文本——以前 zTXt 光靠 key 叫 parameters 就能保留，压缩包
+// 里塞啥都行，那不行。
+function textValue(type: string, data: Uint8Array):
+    { key: string; value: Uint8Array } {
+  const nul = data.indexOf(0);
+  const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
+  if (nul <= 0) return { key, value: data };
+  if (type === 'zTXt') {
+    const raw = data.byteLength > nul + 2 && data[nul + 1] === 0
+      ? inflateZlib(data.subarray(nul + 2), 2 * 1024 * 1024) : null;
+    return { key, value: raw ?? data.subarray(nul + 2) };
+  }
+  if (type === 'iTXt') {
+    const compFlag = data[nul + 1] ?? 0;
+    const langEnd = data.indexOf(0, nul + 3);
+    const transEnd = langEnd >= 0 ? data.indexOf(0, langEnd + 1) : -1;
+    const body = transEnd >= 0 ? data.subarray(transEnd + 1) : data.subarray(nul + 1);
+    if (compFlag === 1) {
+      const raw = inflateZlib(body, 2 * 1024 * 1024);
+      return { key, value: raw ?? body };
+    }
+    return { key, value: body };
+  }
+  return { key, value: data.subarray(nul + 1) };
+}
+
+// iCCP: name\0 compression(0) zlib(ICC)。解开验结构，验不过是假的。
+function validIccp(data: Uint8Array): boolean {
+  const nul = data.indexOf(0);
+  if (nul <= 0 || nul > 79 || data[nul + 1] !== 0) return false;
+  const name = data.subarray(0, nul);
+  if (!name.every((c) => c >= 0x20 && c <= 0x7e)) return false;
+  const raw = inflateZlib(data.subarray(nul + 2), 8 * 1024 * 1024);
+  return raw !== null && isIccProfile(raw);
+}
+
 export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   if (b.byteLength < 8 || PNG_SIG.some((v, idx) => b[idx] !== v)) return err('MALFORMED', 'PNG: bad signature');
   const segments: Segment[] = [{ offset: 0, length: 8, kind: 'SIGNATURE', label: 'PNG signature', classification: 'structural' }];
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
   let colourType = -1;
   let dimensions: ParsedMedia['dimensions'];
+  let upper: ParsedMedia['pixelUpperBound'];
+  let sawIdat = false;
+  // 先扫一遍 chunk 头：第一块 PLTE 有几条、IDAT 在哪。tRNS/hIST
+  // 合不合法得跟 PLTE 对，单趟走的时候 PLTE 可能还没出现/已过去。
+  let plteEntries = -1; let plteAt = -1; let idatAt = -1;
+  {
+    let j = 8;
+    const u32at = (o: number): number =>
+      ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
+    while (j + 8 <= b.byteLength) {
+      const l = u32at(j); const t = asciiAt(b, j + 4);
+      if (l > b.byteLength || j + 12 + l > b.byteLength) break;
+      if (t === 'PLTE' && plteAt < 0) { plteAt = j; plteEntries = Math.floor(l / 3); }
+      if (t === 'IDAT' && idatAt < 0) idatAt = j;
+      j += 12 + l;
+      if (t === 'IEND') break;
+    }
+  }
   const seenSingleton = new Set<string>();
   let i = 8; let sawIend = false;
   const u32 = (o: number): number => ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
@@ -94,7 +150,13 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     if (len > b.byteLength || i + 12 + len > b.byteLength) return err('TRUNCATED', `PNG: chunk ${type} overruns buffer`, i);
     const data = b.subarray(i + 8, i + 8 + len);
     const storedCrc = u32(i + 8 + len);
-    if (crc32(b.subarray(i + 4, i + 8 + len)) !== storedCrc) warnings.push(`PNG: CRC mismatch in ${type} at ${i}`);
+    if (crc32(b.subarray(i + 4, i + 8 + len)) !== storedCrc) {
+      // CRC 对不上还判 clean？以前只 warning、0 分。现在给 finding，
+      // scrub 时重算 CRC（数据不动），输出才算修好。
+      warnings.push(`PNG: CRC mismatch in ${type} at ${i}`);
+      addTag(sink, { key: `CrcMismatch${type}`,
+        value: `CRC mismatch in ${type} chunk`, offset: i, length: 12 + len });
+    }
     // Critical chunks have exact spec lengths too: IHDR 13, IEND 0,
     // PLTE a multiple of 3 up to 768. An oversized IHDR/IEND/PLTE tail
     // is a stash; scrub rebuilds the canonical chunk.
@@ -103,15 +165,22 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       || (type === 'IEND' && len !== 0)
       || (type === 'PLTE' && (len === 0 || len % 3 !== 0 || len > 768));
     if (badCriticalLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
-    // tRNS: palette (3) <=256 alpha bytes, greyscale (0) exactly 2,
-    // truecolour (2) exactly 6, alpha types (4/6) must not carry tRNS.
-    const badTrns = type === 'tRNS' && !(
-      colourType === 3 ? len >= 1 && len <= 256
+    // tRNS: palette (3) alpha 字节数不能超过 PLTE 条目数（以前只卡
+    // <=256，PLTE 就 1 条、tRNS 塞 256 字节私货照样过），且必须在
+    // PLTE 之后、IDAT 之前，位置不对解码器根本不看，纯藏东西。
+    // greyscale (0) exactly 2, truecolour (2) exactly 6, alpha
+    // types (4/6) must not carry tRNS. hIST 同理：长度得正好
+    // 2*PLTE 条目、在 PLTE 后 IDAT 前；而且它只是直方图提示，
+    // 不影响渲染，合法的也报 + scrub 删，省得当 512 字节仓库。
+    const afterIdat = idatAt >= 0 && i > idatAt;
+    const badTrns = type === 'tRNS' && (afterIdat || !(
+      colourType === 3 ? plteEntries > 0 && i > plteAt && len >= 1 && len <= plteEntries
       : colourType === 0 ? len === 2
       : colourType === 2 ? len === 6
-      : colourType === -1 ? len <= 256
-      : false);
-    const badSafeLength = badTrns
+      : false));
+    const badHist = type === 'hIST'
+      && !(plteEntries > 0 && i > plteAt && !afterIdat && len === 2 * plteEntries);
+    const badSafeLength = badTrns || badHist
       || ((SAFE_ANCILLARY.has(type) || META.has(type)) && SAFE_LENGTHS[type] !== undefined
         && !SAFE_LENGTHS[type]!(len));
     if (badSafeLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
@@ -130,41 +199,46 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     let provHits: ProvenanceHit[] = [];
     let dedicatedProv = false;
     if (type === 'caBX') {
+      // 结构对的 JUMBF 才算 C2PA；caBX 里写字样冒充的按未知 chunk
       provHits = scanProvenance(data, { dedicated: true });
-      dedicatedProv = provHits.length > 0;
+      dedicatedProv = provHits.some((h) => h.structured);
     } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
-      const nul = data.indexOf(0);
-      const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
+      const { key, value } = textValue(type, data);
       if (!/xmp/i.test(key)) {
-        let valOff = nul > 0 ? nul + 1 : 0;
-        if (type === 'iTXt' && nul > 0) {
-          const langEnd = data.indexOf(0, nul + 3);
-          const transEnd = langEnd >= 0 ? data.indexOf(0, langEnd + 1) : -1;
-          if (transEnd >= 0) valOff = transEnd + 1;
-        }
-        // zTXt value is zlib-compressed and never inflated in audit;
-        // the key alone (parameters/prompt/...) still identifies it.
-        provHits = scanProvenance(data.subarray(valOff), { key });
-        dedicatedProv = provHits.length > 0;
+        provHits = scanProvenance(value, { key });
+        // 结构对的参数块才保留；光 key 叫 parameters 的不算
+        dedicatedProv = provHits.some((h) => h.structured);
+        if (!dedicatedProv) provHits = [];
       }
-    } else if (type === 'eXIf' || unknownAncillary || unknownCritical) {
-      provHits = scanProvenance(data);
-      dedicatedProv = provHits.length > 0 && type !== 'eXIf';
+    } else if (type === 'eXIf') {
+      provHits = scanProvenance(data); // 跟着 eXIf 一起删，报一下而已
     }
+    // 未知 chunk 里写 c2pa/AI 字样：就是未知 chunk，别蹭保留资格
+    const iccOk = type === 'iCCP' && validIccp(data);
     if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
-      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate ? 'metadata' : 'image',
+      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate || type === 'hIST' ? 'metadata' : 'image',
       preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}),
-      ...(dedicatedProv ? { provenance: true } : {}) })) {
+      ...(dedicatedProv ? { provenance: true } : {}),
+      ...(iccOk ? { icc: true } : {}) })) {
       return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
     }
     // Only the first IHDR describes the image. Letting a second one
     // overwrite colourType would change how a later tRNS is judged.
-    if (type === 'IHDR' && !duplicate && len >= 8) dimensions = { width: u32(i + 8), height: u32(i + 12) };
+    if (type === 'IHDR' && len >= 8) {
+      // 主尺寸/colour type 只认第一块；上界每块 IHDR 都算（防绕 40MP）
+      if (!duplicate) dimensions = { width: u32(i + 8), height: u32(i + 12) };
+      upper = maxDims(upper, u32(i + 8), u32(i + 12));
+    }
     if (type === 'IHDR' && !duplicate && len >= 10) colourType = data[9]!;
+    if (type === 'fcTL' && len >= 12) {
+      // APNG 帧尺寸：seq(4) w(4) h(4)... 帧比画布大就是冲着解码器去的
+      upper = maxDims(upper, u32(i + 12), u32(i + 16));
+    }
+    if (type === 'IDAT') sawIdat = true;
     if (duplicate && !META.has(type)) {
       addTag(sink, { key: `DuplicateChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (provHits.length > 0 && type !== 'eXIf'
-        && (unknownCritical || unknownAncillary || type === 'caBX'
+        && (type === 'caBX'
           || type === 'tEXt' || type === 'iTXt' || type === 'zTXt')) {
       // Reported under its own rule, not double-counted as generic
       // unknown/text. (Duplicate caBX still lands here: the finding
@@ -176,30 +250,21 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       addTag(sink, { key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (unknownAncillary) {
       addTag(sink, { key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    } else if (type === 'hIST') {
+      addTag(sink, { key: 'HistogramChunk',
+        value: badHist ? `hIST inconsistent with PLTE (${len} bytes)`
+          : `palette histogram (${len} bytes), not needed to render`,
+        offset: i, length: 12 + len });
     } else if (type === 'caBX') {
       // A caBX that is not recognisable C2PA is still a carrier.
       if (data.some((x) => x !== 0)) {
         addTag(sink, { key: 'UnknownChunkcaBX', value: bytesPreview(data, 120), offset: i, length: 12 + len });
       }
-    } else if (type === 'tEXt' || type === 'iTXt') {
-      const nul = data.indexOf(0);
-      const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
-      let valOff = nul > 0 ? nul + 1 : 0;
-      if (type === 'iTXt' && nul > 0) {
-        // iTXt: keyword\0 compressionFlag compressionMethod language\0 translated\0 text
-        const langEnd = data.indexOf(0, nul + 3);
-        const transEnd = langEnd >= 0 ? data.indexOf(0, langEnd + 1) : -1;
-        if (transEnd >= 0) valOff = transEnd + 1;
-      }
-      const val = bytesPreview(data.subarray(valOff), 160);
-      // XML:com.adobe.xmp carries an XMP packet
+    } else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
+      const { key, value } = textValue(type, data);
       const isXmp = /xmp/i.test(key);
-      addTag(sink, { key: isXmp ? 'XMP' : key, value: val, offset: i, length: 12 + len });
-      if (isXmp) addTags(sink, xmpTags(data.subarray(valOff), i, 12 + len));
-    } else if (type === 'zTXt') {
-      const nul = data.indexOf(0);
-      const key = nul > 0 ? LATIN1.decode(data.subarray(0, Math.min(nul, 80))) : type;
-      addTag(sink, { key, value: `<zlib-compressed, ${len} bytes; not inflated during audit>`, offset: i, length: 12 + len });
+      addTag(sink, { key: isXmp ? 'XMP' : key, value: bytesPreview(value, 160), offset: i, length: 12 + len });
+      if (isXmp) addTags(sink, xmpTags(value, i, 12 + len));
     } else if (type === 'eXIf') {
       const r = parseExif(data, i + 8); addTags(sink, r.tags); warnings.push(...r.warnings);
       for (const hit of provHits) {
@@ -207,7 +272,10 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       }
       if (r.tags.length === 0) addTag(sink, { key: 'MakerNote', value: `malformed EXIF: ${bytesPreview(data, 80)}`, offset: i, length: 12 + len });
     } else if (type === 'iCCP') {
-      addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
+      if (iccOk) addTag(sink, { key: 'ICCProfile', value: `${len} bytes`, offset: i, length: 12 + len });
+      else addTag(sink, { key: 'UnknownChunkiCCP',
+        value: `fake/invalid ICC profile (${len} bytes): ${bytesPreview(data, 80)}`,
+        offset: i, length: 12 + len });
     } else if (type === 'tIME') {
       // Report even a malformed tIME: Mode A deletes it either way.
       const value = len >= 7
@@ -223,7 +291,19 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     i += 12 + len;
     if (type === 'IEND') { sawIend = true; break; }
   }
-  if (!sawIend) warnings.push('PNG: no IEND chunk');
+  if (!sawIend) {
+    warnings.push('PNG: no IEND chunk');
+    extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH',
+      offset: b.byteLength, length: 0, key: 'MissingIEND',
+      preview: 'no IEND chunk (truncated file?)',
+      remediation: 'Scrub appends IEND; verify the image still decodes' });
+  }
+  if (!sawIdat || !dimensions) {
+    extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+      offset: 0, length: 0, key: 'MissingImageData',
+      preview: !sawIdat ? 'no IDAT chunk' : 'no IHDR chunk',
+      remediation: 'Not a complete PNG; do not share as a photo' });
+  }
   if (!sawIend && i < b.byteLength) {
     warnings.push(`PNG: ${b.byteLength - i} leftover byte(s) after last chunk`);
   }
@@ -239,6 +319,7 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   const findings = [...classifyTags(tags), ...extra,
     ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'png', dimensions, segments, tags, findings, warnings: capped, coverage }
-                       : { format: 'png', segments, tags, findings, warnings: capped, coverage });
+  return ok({ format: 'png', segments, tags, findings, warnings: capped, coverage,
+    ...(dimensions ? { dimensions } : {}),
+    ...(upper ? { pixelUpperBound: upper } : {}) });
 }

@@ -1,5 +1,6 @@
 import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
-import { ok, err, bytesPreview, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
+import { ok, err, bytesPreview, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, maxDims, MAX_SEGMENTS } from '../../types.js';
+import { isIccProfile } from '../icc.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
@@ -58,11 +59,41 @@ function validDht(p: Uint8Array): boolean {
   return o === p.byteLength && p.byteLength > 0;
 }
 
+// RSTn 隐写：重启标记本该按 RST0..7 轮着来（DRI 设了间隔才有）。
+// 序号乱跳 = 有人拿低 3 bit 藏东西，或者根本没设 DRI 就塞 RST。
+// 返回每个异常的位置 + 本该是几号（null = 不该有，scrub 直接删）。
+// expected 按节拍走、不跟实际值走，不然改一个号后面全跟着错位。
+export interface RstAnomaly { offset: number; expected: number | null }
+export function rstAnomalies(
+  b: Uint8Array, start: number, end: number, dri: number,
+): RstAnomaly[] {
+  const out: RstAnomaly[] = [];
+  let expected = 0;
+  let j = start;
+  while (j + 1 < end) {
+    j = b.indexOf(0xff, j);
+    if (j < 0 || j + 1 >= end) break;
+    const n = b[j + 1]!;
+    if (n >= 0xd0 && n <= 0xd7) {
+      if (dri <= 0) out.push({ offset: j, expected: null });
+      else if (n - 0xd0 !== expected) out.push({ offset: j, expected });
+      expected = (expected + 1) % 8;
+      j += 2; continue;
+    }
+    j += n === 0xff ? 1 : 2;
+  }
+  return out;
+}
+
 export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
   if (b.byteLength < 4 || b[0] !== 0xff || b[1] !== 0xd8) return err('MALFORMED', 'JPEG: missing SOI');
   const segments: Segment[] = [{ offset: 0, length: 2, kind: 'SOI', label: 'Start of image', classification: 'structural' }];
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
   let dimensions: ParsedMedia['dimensions'];
+  let upper: ParsedMedia['pixelUpperBound'];
+  let dri = 0; let sawSos = false; let rstBad = 0; let rstBadAt = -1;
+  const iccSegs: Array<{ seg: Segment; seq: number; total: number; chunk: Uint8Array }> = [];
+  const app11Segs: Array<{ seg: Segment; payload: Uint8Array }> = [];
   let i = 2; let sawEoi = false;
   const tooMany = (): Result<never> =>
     err('MALFORMED', `JPEG: more than ${MAX_SEGMENTS} segments`, i);
@@ -87,10 +118,15 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       i += 2; sawEoi = true; break;
     }
     if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
-      // TEM / RSTn standalone markers: keep them as segments so scrub
-      // does not silently drop bytes the audit never mentioned.
+      // RST 只该出现在 scan 数据里。scan 外面冒出来一个，纯粹是
+      // 藏 bit 的，报出来、scrub 删掉。TEM 先不管它。
       const kind = m === 0x01 ? 'TEM' : 'RST';
-      if (!pushSegment(segments, { offset: i, length: 2, kind, label: kind, classification: 'image' })) return tooMany();
+      if (!pushSegment(segments, { offset: i, length: 2, kind, label: kind,
+        classification: kind === 'RST' ? 'metadata' : 'image' })) return tooMany();
+      if (kind === 'RST') {
+        addTag(sink, { key: 'RestartMarker', value: `RST${m - 0xd0} outside scan data`,
+          offset: i, length: 2 });
+      }
       i += 2; continue;
     }
     if (i + 4 > b.byteLength) return err('TRUNCATED', 'JPEG: truncated segment header', i);
@@ -101,12 +137,23 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     const unknown = !isApp && !KNOWN_LENGTH_MARKERS.has(m);
     const kind = m === 0xda ? 'SOS' : m === 0xfe ? 'COM' : isApp ? `APP${m - 0xe0}`
       : SOF.has(m) ? 'SOF' : `FF${m.toString(16).toUpperCase().padStart(2, '0')}`;
-    if (SOF.has(m) && payload.byteLength >= 5 && !dimensions) {
-      // First SOF wins: a later frame header must not shrink the
-      // declared size Mode B checks before decoding.
-      dimensions = { height: (payload[1]! << 8) | payload[2]!, width: (payload[3]! << 8) | payload[4]! };
+    if ((SOF.has(m) || m === 0xde) && payload.byteLength >= 5) {
+      const h = (payload[1]! << 8) | payload[2]!;
+      const w = (payload[3]! << 8) | payload[4]!;
+      // 主尺寸取第一个 SOF；但上界把每个 SOF/DHP 都算上——
+      // 小的打头、大的藏后面，Mode B 不能被这么绕过去。
+      if (SOF.has(m) && !dimensions) dimensions = { height: h, width: w };
+      upper = maxDims(upper, w, h);
+    }
+    if (m === 0xdd && payload.byteLength >= 2) dri = (payload[0]! << 8) | payload[1]!;
+    if (m === 0xdc && payload.byteLength >= 2) {
+      // DNL：SOF 高度写 0 时，真正的行数在这里，别漏了上界
+      const lines = (payload[0]! << 8) | payload[1]!;
+      if (dimensions && dimensions.height === 0) dimensions = { ...dimensions, height: lines };
+      if (dimensions) upper = maxDims(upper, dimensions.width, lines);
     }
     if (m === 0xda) {
+      sawSos = true;
       // Entropy-coded scan. It ends at the next real marker (EOI, the
       // next SOS of a progressive file, or an APPn/COM wedged between
       // scans) — not just at EOI. Stuffed FF00 and RSTn are data.
@@ -136,6 +183,11 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       if (scanEnd > i + 2 + len
           && !pushSegment(segments, { offset: i + 2 + len, length: scanEnd - (i + 2 + len),
             kind: 'SCAN', label: 'Scan data', classification: 'image' })) return tooMany();
+      const bad = rstAnomalies(b, i + 2 + len, scanEnd, dri);
+      if (bad.length > 0) {
+        rstBad += bad.length;
+        if (rstBadAt < 0) rstBadAt = bad[0]!.offset;
+      }
       if (!foundMarker) warnings.push('JPEG: no EOI found in scan data');
       i = scanEnd;
       continue; // outer loop handles EOI / next scan / inter-scan APPn
@@ -170,11 +222,25 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     // extracted by xmpTags and rides out with the packet.
     const isXmpSeg = m === 0xe1 && (includesAscii(payload, 'xap/1.0', 32)
       || startsWithAscii(payload, 'http://ns.adobe.com/xmp/extension/'));
-    const provHits = isXmpSeg ? [] : scanProvenance(payload, { dedicated: m === 0xeb });
-    const dedicatedProv = provHits.length > 0 && (m === 0xeb || m === 0xfe);
-    if (!pushSegment(segments, { offset: i, length: 2 + len, kind, label: kind,
+    const isExifSeg = m === 0xe1 && startsWithAscii(payload, 'Exif\0\0');
+    let provHits = isXmpSeg ? []
+      : scanProvenance(payload, m === 0xeb ? { dedicated: 'jpeg' } : {});
+    // 保留资格只给：APP11 里结构对的 JUMBF、COM 里结构对的 AI 参数。
+    // 别的 APPn 里写 c2pa 字样就是普通未知段，报未知、scrub 删，
+    // 不能让它蹭 provenance 的"默认保留"。EXIF 包里的照常报
+    // （反正跟着包一起删，警告文案里也说了）。
+    const dedicatedProv = (m === 0xeb && provHits.some((h) => h.kind === 'c2pa' && h.structured))
+      || (m === 0xfe && provHits.some((h) => h.kind === 'ai' && h.structured));
+    if (!dedicatedProv && !isExifSeg) provHits = [];
+    const seg: Segment = { offset: i, length: 2 + len, kind, label: kind,
       classification: meta ? 'metadata' : 'image', preview: bytesPreview(payload),
-      ...(dedicatedProv ? { provenance: true } : {}) })) return tooMany();
+      ...(dedicatedProv ? { provenance: true } : {}) };
+    if (!pushSegment(segments, seg)) return tooMany();
+    if (m === 0xeb) app11Segs.push({ seg, payload });
+    if (m === 0xe2 && startsWithAscii(payload, 'ICC_PROFILE\0') && payload.byteLength >= 14) {
+      iccSegs.push({ seg, seq: payload[12]!, total: payload[13]!,
+        chunk: payload.subarray(14) });
+    }
     if (unknown) {
       addTag(sink, { key: `UnknownMarker${kind}`, value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (badForm) {
@@ -219,6 +285,75 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     if (!pushSegment(segments, { offset: i, length: b.byteLength - i, kind: 'TRAILING', label: 'Bytes after EOI', classification: 'trailing', preview: bytesPreview(b.subarray(i)) })) return tooMany();
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: i, length: b.byteLength - i, key: 'TrailingBytes', preview: bytesPreview(b.subarray(i)), remediation: 'Truncate after EOI (either mode)' });
   }
+  // 大 manifest 在 JPEG 里拆多个 APP11（每段 JP 前缀 + 一截 JUMBF），
+  // 单段验不过不代表假的——拼起来再验一次，拼对了整组都保留。
+  if (app11Segs.length > 1 && !app11Segs.some((x) => x.seg.provenance)) {
+    const parts = app11Segs.map((x) =>
+      x.payload.byteLength >= 2 && x.payload[0] === 0x4a && x.payload[1] === 0x50
+        ? x.payload.subarray(2) : x.payload);
+    const joined = new Uint8Array(parts.reduce((a, x) => a + x.byteLength, 0));
+    let o = 0;
+    for (const part of parts) { joined.set(part, o); o += part.byteLength; }
+    const hits = scanProvenance(joined, { dedicated: true });
+    if (hits.some((h) => h.kind === 'c2pa' && h.structured)) {
+      for (const x of app11Segs) x.seg.provenance = true;
+      for (let t = sink.tags.length - 1; t >= 0; t--) {
+        if (sink.tags[t]!.key === 'AppSegmentAPP11'
+            && app11Segs.some((x) => x.seg.offset === sink.tags[t]!.offset)) {
+          sink.tags.splice(t, 1);
+        }
+      }
+      for (const hit of hits) {
+        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit),
+          offset: app11Segs[0]!.seg.offset,
+          length: app11Segs.reduce((a, x) => a + x.seg.length, 0) });
+      }
+    }
+  }
+  // ICC 分段拼起来验：序号得 1..total 齐全、拼出来得是真 profile。
+  // 不然就是披着 ICC_PROFILE 皮的私货，tag 改未知、keepIcc 也不留。
+  if (iccSegs.length > 0) {
+    const total = iccSegs[0]!.total;
+    const sorted = [...iccSegs].sort((a, c) => a.seq - c.seq);
+    const complete = total >= 1 && iccSegs.length === total
+      && sorted.every((x, idx) => x.total === total && x.seq === idx + 1);
+    let valid = false;
+    if (complete) {
+      const joined = new Uint8Array(sorted.reduce((a, x) => a + x.chunk.byteLength, 0));
+      let o = 0;
+      for (const x of sorted) { joined.set(x.chunk, o); o += x.chunk.byteLength; }
+      valid = isIccProfile(joined);
+    }
+    if (valid) for (const x of iccSegs) x.seg.icc = true;
+    else {
+      for (const t of sink.tags) {
+        if (t.key === 'ICCProfile' && iccSegs.some((x) => x.seg.offset === t.offset)) {
+          t.key = 'AppSegmentAPP2';
+          t.value = `fake/incomplete ICC_PROFILE (${t.value})`;
+        }
+      }
+    }
+  }
+  if (rstBad > 0) {
+    addTag(sink, { key: 'RestartMarker',
+      value: `${rstBad} restart marker(s) out of sequence or without DRI`,
+      offset: rstBadAt, length: 2 });
+  }
+  // 没 EOI / 没 scan 的 JPEG 不是"干净"，是截断/损坏。以前只给
+  // warning，分数 0，CLI 还退出 0——现在给 finding。
+  if (!sawEoi) {
+    warnings.push('JPEG: no EOI');
+    extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH',
+      offset: b.byteLength, length: 0, key: 'MissingEOI',
+      preview: 'no EOI marker (truncated file?)',
+      remediation: 'Scrub appends EOI; verify the image still decodes' });
+  }
+  if (!sawSos || !dimensions) {
+    extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+      offset: 0, length: 0, key: 'MissingScanData',
+      preview: !sawSos ? 'no SOS scan data' : 'no SOF frame header',
+      remediation: 'Not a complete JPEG; do not share as a photo' });
+  }
   const tags = finishTags(sink);
   // Segments tile the file except marker fill bytes (0xFF padding the
   // walker skipped) and any dangling byte too short to hold a marker:
@@ -228,6 +363,7 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
   const findings = [...classifyTags(tags), ...extra,
     ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'jpeg', dimensions, segments, tags, findings, warnings: capped, coverage }
-                       : { format: 'jpeg', segments, tags, findings, warnings: capped, coverage });
+  return ok({ format: 'jpeg', segments, tags, findings, warnings: capped, coverage,
+    ...(dimensions ? { dimensions } : {}),
+    ...(upper ? { pixelUpperBound: upper } : {}) });
 }

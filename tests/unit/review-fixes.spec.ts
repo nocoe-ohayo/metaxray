@@ -5,7 +5,7 @@ import { crc32 } from '../../src/audit/formats/png.js';
 import { sanitizeLossless } from '../../src/sanitize/lossless.js';
 import { verify } from '../../src/verify/verify.js';
 import { processBatch } from '../../src/batch/batch.js';
-import { syntheticJpeg, syntheticPng, syntheticWebp, syntheticHeic } from '../../src/fixtures/synthetic.js';
+import { syntheticJpeg, syntheticPng, syntheticWebp, syntheticHeic, buildIccProfile } from '../../src/fixtures/synthetic.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const concat = (parts: Uint8Array[]): Uint8Array => {
@@ -59,7 +59,7 @@ describe('review fixes: jpeg', () => {
 
   it('keepIcc keeps ICC_PROFILE APP2 but not MP Extension APP2', () => {
     const b = jpegWith(
-      jpegSeg(0xe2, enc('ICC_PROFILE\0\x01\x01fake-profile')),
+      jpegSeg(0xe2, concat([enc('ICC_PROFILE\0\x01\x01'), buildIccProfile()])),
       jpegSeg(0xe2, enc('MP Extension\0fake-mpf-index')),
     );
     const s = sanitizeLossless(b, { keepIcc: true });
@@ -84,12 +84,12 @@ describe('review fixes: jpeg', () => {
 describe('review fixes: png/webp unknown carriers', () => {
   it('unknown ancillary PNG chunk is reported + dropped; tRNS kept', () => {
     const base = syntheticPng();
-    const iendAt = base.byteLength - 'TRAILING'.length - 12;
+    const idatAt = latin1(base).indexOf('IDAT') - 4;
     const b = concat([
-      base.subarray(0, iendAt),
+      base.subarray(0, idatAt),
       pngChunk('prVt', enc('hidden-secret')),
-      pngChunk('tRNS', new Uint8Array([0, 0, 0, 0, 0, 0])), // truecolour tRNS is exactly 6
-      base.subarray(iendAt),
+      pngChunk('tRNS', new Uint8Array([0, 0, 0, 0, 0, 0])), // truecolour tRNS is exactly 6, before IDAT
+      base.subarray(idatAt),
     ]);
     const p = parseMedia(b);
     expect(p.ok).toBe(true);
@@ -132,9 +132,9 @@ describe('review fixes: png/webp unknown carriers', () => {
     if (!p.ok) return;
     expect(p.value.warnings.join(' ')).toMatch(/overruns RIFF/);
     expect(p.value.findings.map((f) => f.ruleId)).toContain('META-TRAIL-008');
+    // VP8L 被截断后输出没图片数据了，scrub 报错、不报 ok
     const s = sanitizeLossless(b);
-    expect(s.ok).toBe(true);
-    if (s.ok) expect(latin1(s.value.bytes)).not.toContain('TAIL');
+    expect(s.ok).toBe(false);
   });
 });
 

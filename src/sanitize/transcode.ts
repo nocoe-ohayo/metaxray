@@ -51,14 +51,23 @@ export async function sanitizeTranscode(
   if (q !== quality) warnings.push(`Quality ${quality} clamped to ${q} (supported range 0.70-1.00).`);
   // Animation is flattened to the first frame by canvas re-encode; say so.
   const parsed = parseMedia(input);
-  if (parsed.ok && parsed.value.segments.some((s) => s.kind === 'ANIM' || s.kind === 'acTL')) {
+  if (!parsed.ok) {
+    // 以前 parse 不过也照样丢给浏览器解码——GIF/TIFF 之类我们没
+    // 查过尺寸的格式，解码炸弹就这么进来了。现在不认的格式不解。
+    return parsed;
+  }
+  if (parsed.value.segments.some((s) => s.kind === 'ANIM' || s.kind === 'acTL')) {
     warnings.push('Animated image: Mode B keeps only the first frame. Use Mode A to preserve animation.');
   }
-  // Decode-bomb guard, part 1: refuse on the *declared* dimensions
-  // before createImageBitmap allocates anything. Checking only after
-  // decode (the old behaviour) meant the bomb had already gone off.
-  const declared = parsed.ok ? parsed.value.dimensions : undefined;
-  if (declared && exceedsPixelCap(declared.width, declared.height)) {
+  // 解码前拦：用所有尺寸声明的上界（重复 SOF/VP8X、fcTL、grid、
+  // tkhd、DNL 都算），不光看主尺寸。没尺寸声明的也不解——
+  // 查不到大小就没法保证不是炸弹。
+  const declared = parsed.value.pixelUpperBound ?? parsed.value.dimensions;
+  if (!declared || declared.width <= 0 || declared.height <= 0) {
+    return err('MALFORMED',
+      'No declared image dimensions found; refusing to decode blind');
+  }
+  if (exceedsPixelCap(declared.width, declared.height)) {
     return err('TOO_LARGE',
       `Declared image size is ${declared.width}x${declared.height} (> ${MAX_PIXELS} pixels); refusing to decode`);
   }

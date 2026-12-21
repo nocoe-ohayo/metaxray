@@ -8,7 +8,7 @@ import { formatExtension, formatMime, formatLabel } from '../../src/types.js';
 import { runCli, parseArgs, type CliDeps } from '../../src/cli/cli.js';
 import {
   syntheticAvif, syntheticHeic, syntheticJpeg, syntheticPngAi,
-  syntheticPngC2pa, syntheticJpegC2pa,
+  syntheticPngC2pa, syntheticJpegC2pa, buildJumbfManifest,
 } from '../../src/fixtures/synthetic.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -99,8 +99,11 @@ describe('P1-2 C2PA / AI provenance scanner', () => {
     expect(hit[0]?.kind).toBe('c2pa');
     expect(hit[0]?.preview).toContain('Cam/1.0');
     expect(scanProvenance(enc('we talked about c2pa yesterday'))).toHaveLength(0);
-    // Dedicated carrier: the JUMBF label alone is enough.
-    expect(scanProvenance(enc('jumb jumd c2pa'), { dedicated: true })[0]?.kind).toBe('c2pa');
+    // Dedicated carrier 还得是真 JUMBF 结构，光字样是冒充
+    expect(scanProvenance(enc('jumb jumd c2pa c2pa.manifest secret'),
+      { dedicated: true })).toHaveLength(0);
+    expect(scanProvenance(buildJumbfManifest(),
+      { dedicated: true })[0]?.kind).toBe('c2pa');
   });
 
   it('key-aware: parameters chunk and AI software signature', () => {
@@ -177,7 +180,7 @@ describe('P1-2 provenance findings: see it, then decide', () => {
   it('HEIF C2PA uuid box: reported, kept by default, zeroed on strip', () => {
     const base = syntheticHeic();
     const body = base.subarray(0, base.byteLength - 'TRAILING-FAKE'.length);
-    const payload = enc('jumb jumd c2pa c2pa.manifest claim_generator="FakeCred/1.0"');
+    const payload = buildJumbfManifest('FakeCred/1.0');
     const uuid = new Uint8Array([
       0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c,
       0x92, 0x97, 0x58, 0x28, 0x7e, 0x7e, 0xc4, 0x81,
@@ -197,7 +200,7 @@ describe('P1-2 provenance findings: see it, then decide', () => {
     expect(strip.ok && rules(strip.value.bytes)).not.toContain('META-C2PA-011');
   });
 
-  it('WebP unknown chunk carrying C2PA is a dedicated carrier', () => {
+  it('WebP unknown chunk with C2PA words is just an unknown chunk (scrubbed)', () => {
     const chunk = (type: string, data: Uint8Array): Uint8Array => {
       const pad = data.byteLength % 2;
       const out = new Uint8Array(8 + data.byteLength + pad);
@@ -215,11 +218,11 @@ describe('P1-2 provenance findings: see it, then decide', () => {
     header.set(enc('RIFF'), 0);
     new DataView(header.buffer).setUint32(4, body.byteLength, true);
     const b = new Uint8Array([...header, ...body]);
-    expect(rules(b)).toEqual(['META-C2PA-011']);
+    // 字样冒充不给 provenance 保留资格：报未知、默认就删
+    expect(rules(b)).toEqual(['META-TEXT-009']);
     const keep = sanitizeLossless(b);
-    expect(keep.ok && latin1(keep.value.bytes)).toContain('c2pa.manifest');
-    const strip = sanitizeLossless(b, { keepProvenance: false });
-    expect(strip.ok && rules(strip.value.bytes)).toHaveLength(0);
+    expect(keep.ok && latin1(keep.value.bytes)).not.toContain('c2pa.manifest');
+    expect(keep.ok && rules(keep.value.bytes)).toHaveLength(0);
   });
 });
 

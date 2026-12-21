@@ -4,6 +4,51 @@ import { VP8X_FLAG } from '../audit/formats/webp.js';
 // In-memory synthetic samples with fake GPS / serial / XMP / trailing payload.
 // No external files, no real PII. Used by UI demo button and unit tests.
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+/** 结构像样的最小 ICC：128 头 + 1 个 desc tag，acsp/D50 都齐。
+ *  以前 fixture 里就是一串 'fake-icc-profile'，现在 keepIcc 要验
+ *  真伪，demo 自己得先过关。 */
+export function buildIccProfile(): Uint8Array {
+  const desc = enc('Fake sRGB\0\0\0');
+  const total = 128 + 4 + 12 + desc.byteLength;
+  const b = new Uint8Array(total);
+  const dv = new DataView(b.buffer);
+  dv.setUint32(0, total, false);
+  b.set(enc('lcms'), 4); // preferred CMM，随便写个像样的
+  b[8] = 4; b[9] = 0x30; // version 4.3
+  b.set(enc('mntr'), 12); b.set(enc('RGB '), 16); b.set(enc('XYZ '), 20);
+  b.set(enc('acsp'), 36);
+  dv.setUint32(64, 0, false); // perceptual
+  dv.setUint32(68, 0x0000f6d6, false); // D50
+  dv.setUint32(72, 0x00010000, false);
+  dv.setUint32(76, 0x0000d32d, false);
+  dv.setUint32(128, 1, false);
+  b.set(enc('desc'), 132);
+  dv.setUint32(136, 144, false);
+  dv.setUint32(140, desc.byteLength, false);
+  b.set(desc, 144);
+  return b;
+}
+
+/** 最小但结构对的 JUMBF manifest store：jumb(jumd + json-ish cbor 盒)。
+ *  jumd 的 uuid 前四字节 'c2pa'，label 也写明，校验能认。 */
+export function buildJumbfManifest(generator = 'FakeCamera/1.0'): Uint8Array {
+  const bx = (type: string, payload: Uint8Array): Uint8Array => {
+    const o = new Uint8Array(8 + payload.byteLength);
+    new DataView(o.buffer).setUint32(0, o.byteLength, false);
+    o.set(enc(type), 4); o.set(payload, 8);
+    return o;
+  };
+  const uuid = new Uint8Array([
+    0x63, 0x32, 0x70, 0x61, 0x00, 0x11, 0x00, 0x10,
+    0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+  ]); // 'c2pa' + JUMBF content-type uuid 尾巴
+  const jumd = bx('jumd', concat([uuid, new Uint8Array([3]), enc('c2pa.manifest\0')]));
+  const claim = bx('cbor', enc(
+    `c2pa.claim claim_generator="${generator}" c2pa.assertions `
+    + 'digitalSourceType trainedAlgorithmicMedia c2pa.signature'));
+  return bx('jumb', concat([jumd, claim]));
+}
 const concat = (parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
   let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; }
@@ -113,7 +158,7 @@ export function syntheticWebp(): Uint8Array {
   const body = concat([
     enc('WEBP'),
     riffChunk('VP8X', vp8x),
-    riffChunk('ICCP', enc('fake-icc-profile')),
+    riffChunk('ICCP', buildIccProfile()),
     riffChunk('EXIF', buildTiffExif()),
     riffChunk('XMP ', enc('<x:xmpmeta>fake history</x:xmpmeta>')),
     riffChunk('VP8L', new Uint8Array([0x2f, 0x00, 0x00, 0x00, 0x00])),
@@ -169,7 +214,7 @@ function syntheticIsobmff(
   const iloc = fullBox('iloc', 0, ilocPayload);
   const hdlr = fullBox('hdlr', 0, concat([u32be(0), enc('pict'), new Uint8Array(12), enc('PictureHandler\0')]));
   const ispe = fullBox('ispe', 0, concat([u32be(4032), u32be(3024)]));
-  const colr = box('colr', concat([enc('prof'), enc('fake-icc-profile')]));
+  const colr = box('colr', concat([enc('prof'), buildIccProfile()]));
   const irot = box('irot', new Uint8Array([0x03])); // 270deg, kept by scrubber
   const ipco = box('ipco', concat([ispe, colr, irot]));
   const iprp = box('iprp', ipco);
@@ -235,8 +280,7 @@ export function syntheticPngC2pa(): Uint8Array {
   const dv = new DataView(ihdr.buffer);
   dv.setUint32(0, 1, false); dv.setUint32(4, 1, false);
   ihdr[8] = 8; ihdr[9] = 2;
-  const manifest = enc('jumb jumd c2pa c2pa.manifest claim_generator="FakeCamera/1.0" '
-    + 'c2pa.assertions digitalSourceType trainedAlgorithmicMedia');
+  const manifest = buildJumbfManifest();
   return concat([
     PNG_SIG,
     pngChunk('IHDR', ihdr),
@@ -248,7 +292,7 @@ export function syntheticPngC2pa(): Uint8Array {
 
 /** JPEG carrying a C2PA manifest in APP11 (JUMBF) plus a COM comment. */
 export function syntheticJpegC2pa(): Uint8Array {
-  const jumbf = enc('JPjumb jumd c2pa c2pa.manifest claim_generator="FakeEditor/2.0" c2pa.signature');
+  const jumbf = concat([enc('JP'), buildJumbfManifest('FakeEditor/2.0')]);
   const sof = new Uint8Array([8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
   const sosHeader = new Uint8Array([1, 1, 0, 0, 63, 0]);
   const scan = new Uint8Array([0x00, 0x3f, 0xff, 0x00, 0x7f]);

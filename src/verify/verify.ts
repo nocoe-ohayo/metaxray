@@ -1,4 +1,4 @@
-import type { AuditReport, Finding, Result } from '../types.js';
+import type { AuditReport, Finding, ParsedMedia, Result } from '../types.js';
 import { audit } from '../audit/index.js';
 
 export interface VerifyReceipt {
@@ -11,6 +11,48 @@ export interface VerifyReceipt {
   output_report: AuditReport;
 }
 const keyOf = (f: Finding): string => `${f.ruleId}:${f.key}`;
+
+/**
+ * 输出结构坏没坏。以前 integrity 只看"有没有 image 段 + 几个
+ * warning 关键词"，一个只有 JFIF 头、没 scan 的 JPEG 也能报 ok。
+ * 现在按格式查必需件：JPEG 要 SOF+SOS+SCAN+EOI，PNG 要
+ * IHDR+IDAT+IEND 且 CRC 没错，WebP 要真帧，HEIC/AVIF 要 mdat
+ * 里有东西。返回问题列表，空 = 没坏。
+ */
+export function structuralDamage(p: ParsedMedia): string[] {
+  const kinds = new Set(p.segments.map((s) => s.kind));
+  const out: string[] = [];
+  const bad = p.warnings.filter((w) =>
+    /no EOI|no IEND|CRC mismatch|overruns|missing pad|RIFF size exceeds/.test(w));
+  out.push(...bad);
+  for (const f of p.findings) {
+    if (f.key === 'MissingEOI' || f.key === 'MissingIEND'
+        || f.key === 'MissingScanData' || f.key === 'MissingImageData'
+        || f.key.startsWith('CrcMismatch')) out.push(f.preview);
+  }
+  if (p.format === 'jpeg') {
+    if (!kinds.has('SOF')) out.push('JPEG: no SOF');
+    if (!kinds.has('SOS') || !kinds.has('SCAN')) out.push('JPEG: no scan data');
+    if (!kinds.has('EOI')) out.push('JPEG: no EOI');
+  } else if (p.format === 'png') {
+    if (!kinds.has('IHDR')) out.push('PNG: no IHDR');
+    if (!kinds.has('IDAT')) out.push('PNG: no IDAT');
+    if (!kinds.has('IEND')) out.push('PNG: no IEND');
+  } else if (p.format === 'webp') {
+    if (!kinds.has('VP8') && !kinds.has('VP8L') && !kinds.has('ANMF')) {
+      out.push('WebP: no image chunk');
+    }
+  } else {
+    const mdat = p.segments.find((s) => s.kind === 'mdat');
+    if (!mdat || mdat.length <= 8) out.push(`${p.format.toUpperCase()}: no mdat payload`);
+    if (!kinds.has('meta') && !kinds.has('moov')) out.push('ISO-BMFF: no meta/moov');
+  }
+  if ((p.format === 'jpeg' || p.format === 'png' || p.format === 'webp')
+      && (!p.dimensions || p.dimensions.width <= 0 || p.dimensions.height <= 0)) {
+    out.push('no valid dimensions');
+  }
+  return [...new Set(out)];
+}
 
 /** Closed loop: re-audit sanitized bytes with the exact same engine (invariant I2). */
 export async function verify(before: AuditReport, output: Uint8Array): Promise<Result<VerifyReceipt>> {
@@ -28,12 +70,14 @@ export async function verify(before: AuditReport, output: Uint8Array): Promise<R
     if (n > 0) retainedCounts.set(keyOf(f), n - 1);
     else removed.push(f);
   }
-  // Integrity = output re-parses, still carries image data, and shows no
-  // structural damage (missing EOI/IEND, CRC mismatch). This is a
-  // structural check by the same engine, not a pixel decode.
-  const damaged = after.value.warnings.some((w) =>
-    /no EOI|no IEND|CRC mismatch|overruns|missing pad/.test(w));
-  const hasImage = after.value.structural_segments.some((s) => s.classification === 'image');
+  // integrity = 结构必需件齐全。注意这还是同引擎 re-parse，
+  // 不是像素解码——README 里也这么写的，别吹过头。
+  const p = after.value;
+  const damage = structuralDamage({
+    format: p.format, segments: p.structural_segments, tags: p.tags,
+    findings: p.findings, warnings: p.warnings, coverage: p.byte_coverage,
+    ...(p.dimensions ? { dimensions: p.dimensions } : {}),
+  });
   return {
     ok: true,
     value: {
@@ -42,8 +86,9 @@ export async function verify(before: AuditReport, output: Uint8Array): Promise<R
       removed_findings: removed,
       retained_findings: after.value.findings,
       post_scrub_residual_score: after.value.residual_score,
-      high_risk_cleared: after.value.findings.every((f) => f.severity !== 'HIGH'),
-      integrity_verified: hasImage && !damaged,
+      high_risk_cleared: after.value.findings.every((f) => f.severity !== 'HIGH')
+        && damage.length === 0,
+      integrity_verified: damage.length === 0,
       output_report: after.value,
     },
   };

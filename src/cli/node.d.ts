@@ -4,12 +4,21 @@
 // needs these declarations to typecheck.
 declare module 'node:fs/promises' {
   export function readFile(path: string): Promise<Uint8Array>;
-  export function writeFile(path: string, data: Uint8Array): Promise<void>;
+  export function writeFile(
+    path: string, data: Uint8Array, opts?: { flag: string },
+  ): Promise<void>;
   export function mkdir(path: string, opts: { recursive: boolean }): Promise<unknown>;
-  export function stat(path: string): Promise<{ isDirectory(): boolean }>;
+  export function stat(
+    path: string,
+  ): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
+  export function lstat(path: string): Promise<unknown>;
+  export function realpath(path: string): Promise<string>;
   export function readdir(
     path: string, opts: { withFileTypes: true },
-  ): Promise<Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>>;
+  ): Promise<Array<{
+    name: string; isDirectory(): boolean; isFile(): boolean;
+    isSymbolicLink(): boolean;
+  }>>;
 }
 
 declare const process: {
@@ -18,3 +27,8 @@ declare const process: {
   stdout: { write(text: string): void };
   stderr: { write(text: string): void };
 };
+
+// 测试里造 zlib 压缩的 iCCP/zTXt 用，运行时是真 node:zlib
+declare module 'node:zlib' {
+  export function deflateSync(data: Uint8Array): Uint8Array;
+}

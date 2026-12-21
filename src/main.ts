@@ -172,7 +172,7 @@ $('sanitize').addEventListener('click', async () => {
       HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles} · unaccounted nonzero bytes ${s.totalUnaccountedNonzeroBytes}</p>`
       + batchResult.items.map((item, idx) => item.report
         ? renderReport(item.name, item.report)
-          + `<p>Post-scrub score ${item.verify?.post_scrub_residual_score}/100 · high-risk cleared: <b>${item.verify?.high_risk_cleared}</b></p>`
+          + `<p>Post-scrub score ${item.verify?.post_scrub_residual_score}/100 · high-risk cleared: <b>${item.verify?.high_risk_cleared}</b> · integrity: <b>${item.verify?.integrity_verified}</b>${item.error ? ` · <span class="warn">${esc(item.error.message)}</span>` : ''}</p>`
           + (item.output ? `<p><button data-batch-download="${idx}">Download sanitized ${esc(item.name)}</button></p>` : '')
         : `<h2>${esc(item.name)}</h2><p class="warn">${esc(item.error?.code ?? '')}: ${esc(item.error?.message ?? '')}</p>`).join('');
     ($('export-json') as HTMLButtonElement).disabled = false;
@@ -210,8 +210,13 @@ $('sanitize').addEventListener('click', async () => {
   }
   const v = await verify(inputReport, scrubbedBytes);
   if (gen !== generation) return;
-  output = scrubbedBytes; outputMime = scrubbedMime;
   if (!v.ok) { el.innerHTML += `<p class="warn">Re-audit failed: ${esc(v.error.message)}</p>`; return; }
+  if (!v.value.integrity_verified) {
+    // 损坏的输出不给下载，免得用户拿着坏图还以为 scrub 成功了
+    el.innerHTML += '<p class="warn">Scrub output failed the integrity check — not offering it as a download. The original may be truncated/corrupt.</p>';
+    return;
+  }
+  output = scrubbedBytes; outputMime = scrubbedMime;
   lastReceipt = v.value;
   receipt = { before: inputReport, verify: { ...v.value, output_report: undefined }, after: v.value.output_report };
   lastVerify = { fileName: singleName, verify: v.value,

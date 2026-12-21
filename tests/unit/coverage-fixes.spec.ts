@@ -385,7 +385,10 @@ describe('heic byte coverage', () => {
   it('fragmented layout: mdat accounted wholesale with a warning, not zeroed', async () => {
     const gap = enc('FRAME-DATA-1234');
     const { bytes } = heicWithMdatGap(gap);
-    const file = concat([stripTrailing(bytes), box('moof', new Uint8Array(0))]);
+    // 真 fragmented：moof/traf/trun 带样本。空 moof 不算（见新测试）。
+    const trun = fullBox('trun', 0, u32be(1));
+    const file = concat([stripTrailing(bytes),
+      box('moof', box('traf', trun))]);
     const { before, scrubbed } = await scrubAndReaudit(file);
     expect(before.warnings.join(' ')).toMatch(/not mappable/);
     expect(before.byte_coverage.unaccounted_nonzero_bytes).toBe(0);

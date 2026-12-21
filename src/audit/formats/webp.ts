@@ -1,5 +1,6 @@
 import type { ParsedMedia, Result, Segment, Finding, } from '../../types.js';
-import { ok, err, bytesPreview, asciiAt, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
+import { ok, err, bytesPreview, asciiAt, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, maxDims, MAX_SEGMENTS } from '../../types.js';
+import { isIccProfile } from '../icc.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
@@ -33,6 +34,8 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
   if (8 + u32le(4) > b.byteLength) warnings.push('WebP: RIFF size exceeds file size');
   let dimensions: ParsedMedia['dimensions'];
+  let upper: ParsedMedia['pixelUpperBound'];
+  let sawImage = false;
   const seenSingleton = new Set<string>();
   // Pad/reserved bytes that are nonzero get reclassified as metadata
   // in the coverage accounting, not hidden inside the image chunk.
@@ -65,7 +68,12 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       addTag(sink, { key: 'XMP', value: bytesPreview(data, 200), offset, length: totalLen });
       addTags(sink, xmpTags(data, offset, totalLen));
     } else if (type === 'ICCP') {
-      addTag(sink, { key: 'ICCProfile', value: `${data.byteLength} bytes`, offset, length: totalLen });
+      if (isIccProfile(data)) {
+        addTag(sink, { key: 'ICCProfile', value: `${data.byteLength} bytes`, offset, length: totalLen });
+      } else {
+        addTag(sink, { key: 'UnknownChunkICCP',
+          value: `fake/invalid ICC profile (${data.byteLength} bytes)`, offset, length: totalLen });
+      }
     }
   };
 
@@ -78,6 +86,10 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       addTag(sink, { key: 'UnknownChunkANMF', value: `malformed ANMF (${len} bytes)`, offset: start, length: 8 + len });
       return false;
     }
+    // 帧头里 w-1/h-1 也是尺寸声明，进上界（画布小、帧大别想绕）
+    const u24 = (o: number): number => b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16);
+    upper = maxDims(upper, 1 + u24(start + 14), 1 + u24(start + 17));
+    sawImage = true;
     let j = start + 8 + 16;
     let okParse = true;
     const seenSub = new Set<string>();
@@ -93,18 +105,13 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         && seenSub.has(sub);
       if (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH') seenSub.add(sub);
       const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed || misplaced || duplicateSub;
-      const subProv = !KNOWN.has(sub) ? scanProvenance(subData) : [];
       if (!pushSegment(segments, { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
         label: `ANMF/${sub}`, classification: meta ? 'metadata' : 'image',
         preview: bytesPreview(subData), ...(duplicateSub ? { duplicate: true } : {}),
-        ...(subProv.length > 0 ? { provenance: true } : {}) })) return false;
+        ...(sub === 'ICCP' && isIccProfile(subData) ? { icc: true } : {}) })) return false;
       checkPad(j, subLen, end, `ANMF/${sub.trim()}`);
       if (duplicateSub) {
         addTag(sink, { key: `DuplicateChunkANMF${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
-      } else if (subProv.length > 0) {
-        for (const hit of subProv) {
-          addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: j, length: 8 + subLen });
-        }
       } else if (!KNOWN.has(sub) || badFixed || misplaced) {
         addTag(sink, { key: `UnknownChunk${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
       } else {
@@ -138,24 +145,19 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     if (SINGLETON.has(type)) seenSingleton.add(type);
     if (duplicate) warnings.push(`WebP: duplicate ${type.trim()} chunk at ${i}; only the first is kept`);
     const meta = type === 'EXIF' || type === 'XMP ' || type === 'ICCP' || !KNOWN.has(type) || badFixed || badAnmf || duplicate;
-    // No standard WebP C2PA chunk yet; a provenance payload in an
-    // unknown chunk is still a dedicated carrier (kept by default).
-    const provHits = !KNOWN.has(type) ? scanProvenance(data) : [];
+    // WebP 没有标准 C2PA chunk。未知 chunk 里写 c2pa 字样就是未知
+    // chunk，报 + 删，不给 provenance 的默认保留（以前给，洗白口）。
     const segLen = Math.min(8 + len + (len % 2), riffEnd - i);
     if (segLen < 8 + len + (len % 2)) warnings.push(`WebP: chunk ${type.trim()} missing pad byte`);
     if (!pushSegment(segments, { offset: i, length: segLen, kind: type.trim(), label: type,
       classification: meta ? 'metadata' : 'image', preview: bytesPreview(data),
       ...(duplicate ? { duplicate: true } : {}),
-      ...(provHits.length > 0 ? { provenance: true } : {}) })) {
+      ...(type === 'ICCP' && isIccProfile(data) ? { icc: true } : {}) })) {
       return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, i);
     }
     checkPad(i, len, riffEnd, type.trim());
     if (duplicate && type !== 'EXIF' && type !== 'XMP ' && type !== 'ICCP') {
       addTag(sink, { key: `DuplicateChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
-    } else if (provHits.length > 0) {
-      for (const hit of provHits) {
-        addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 8 + len });
-      }
     } else if (!KNOWN.has(type) || badFixed) {
       addTag(sink, { key: `UnknownChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
     }
@@ -165,10 +167,13 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, i);
       }
       void before;
-    } else if (type === 'VP8X' && len >= 10 && !duplicate) {
+    } else if (type === 'VP8X' && len >= 10) {
       const w = 1 + (data[4]! | (data[5]! << 8) | (data[6]! << 16));
       const h = 1 + (data[7]! | (data[8]! << 8) | (data[9]! << 16));
-      if (!dimensions) dimensions = { width: w, height: h };
+      upper = maxDims(upper, w, h); // 重复 VP8X 的大尺寸也算上界
+      if (!duplicate && !dimensions) dimensions = { width: w, height: h };
+      if (duplicate) { /* tag 已在上面 duplicate 分支报了 */ }
+      else {
       const flags = data[0]!;
       if (flags & VP8X_FLAG.EXIF) addTag(sink, { key: 'VP8X-EXIF-flag', value: 'set', offset: i, length: 8 + len });
       if (flags & VP8X_FLAG.XMP) addTag(sink, { key: 'XMP', value: 'VP8X flag set', offset: i, length: 8 + len });
@@ -181,9 +186,12 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
           offset: i + 8, length: 4 });
         reservedIntervals.push({ offset: i + 9, length: 3, classification: 'metadata', priority: 2 });
       }
-    } else if (type === 'VP8L' && len >= 5 && data[0] === 0x2f && !duplicate) {
+      }
+    } else if (type === 'VP8L' && len >= 5 && data[0] === 0x2f) {
       const bits = data[1]! | (data[2]! << 8) | (data[3]! << 16) | (data[4]! << 24);
-      if (!dimensions) {
+      sawImage = true;
+      upper = maxDims(upper, (bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+      if (!dimensions && !duplicate) {
         dimensions = { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
       }
       // Top 3 bits of the header word are a version that must be 0.
@@ -192,13 +200,12 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
           value: `version bits ${bits >>> 29}`, offset: i + 12, length: 1 });
         reservedIntervals.push({ offset: i + 12, length: 1, classification: 'metadata', priority: 2 });
       }
-    } else if (type === 'VP8 ' && len >= 10 && data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a && !duplicate) {
-      if (!dimensions) {
-        dimensions = {
-          width: (data[6]! | (data[7]! << 8)) & 0x3fff,
-          height: (data[8]! | (data[9]! << 8)) & 0x3fff,
-        };
-      }
+    } else if (type === 'VP8 ' && len >= 10 && data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a) {
+      sawImage = true;
+      const w = (data[6]! | (data[7]! << 8)) & 0x3fff;
+      const h = (data[8]! | (data[9]! << 8)) & 0x3fff;
+      upper = maxDims(upper, w, h);
+      if (!dimensions && !duplicate) dimensions = { width: w, height: h };
     } else if (!duplicate || type === 'EXIF' || type === 'XMP ' || type === 'ICCP') {
       // Duplicate metadata chunks still get their contents reported;
       // duplicate image/VP8X/ANIM chunks were tagged above.
@@ -217,6 +224,12 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     }
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: trailingStart, length: b.byteLength - trailingStart, key: 'TrailingBytes', preview: bytesPreview(b.subarray(trailingStart)), remediation: 'Truncate to RIFF size (either mode)' });
   }
+  if (!sawImage) {
+    extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',
+      offset: 0, length: 0, key: 'MissingImageData',
+      preview: 'no VP8/VP8L/ANMF image chunk',
+      remediation: 'Not a complete WebP; do not share as a photo' });
+  }
   const tags = finishTags(sink);
   const coverage = computeCoverage(b,
     [...segmentIntervals(segments), ...reservedIntervals]);
@@ -224,6 +237,7 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   const findings = [...classifyTags(tags), ...extra,
     ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'webp', dimensions, segments, tags, findings, warnings: capped, coverage }
-                       : { format: 'webp', segments, tags, findings, warnings: capped, coverage });
+  return ok({ format: 'webp', segments, tags, findings, warnings: capped, coverage,
+    ...(dimensions ? { dimensions } : {}),
+    ...(upper ? { pixelUpperBound: upper } : {}) });
 }

@@ -82,6 +82,23 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
   let upper = maxDims(undefined, width, height);
   let sawImage = false;
   let sawTrailer = false;
+  // A GCE applies to the next image block. A second GCE before any
+  // image replaces the first, and a GCE with no image after it
+  // applies to nothing: either way the unused one's delay /
+  // transparency bytes are a stash. Same for a second loop
+  // extension. (Contiguous GCEs also used to coalesce into one
+  // segment, hiding the count entirely.)
+  let pendingGce: Segment | null = null;
+  let seenLoopExt = false;
+  const dropPendingGce = (why: string): void => {
+    if (!pendingGce) return;
+    pendingGce.duplicate = true;
+    pendingGce.classification = 'metadata';
+    addTag(sink, { key: 'UnknownExtension',
+      value: `graphic control extension ${why}`,
+      offset: pendingGce.offset, length: pendingGce.length });
+    pendingGce = null;
+  };
 
   // Walk one sub-block chain starting at `start`. Never reads past EOF;
   // a chain that runs off the end is truncated, not an exception.
@@ -163,10 +180,23 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
         break;
       }
       // One LZW minimum-code-size byte, then the sub-block chain.
+      // Code size is 2-8 and a frame is at least 1x1; anything else
+      // is not a frame decoders accept, so it does not count as
+      // image data and scrub drops it instead of keeping a husk.
+      const codeSize = b[dataStart]!;
+      const badFrame = frameW === 0 || frameH === 0
+        || codeSize < 2 || codeSize > 8;
+      if (badFrame) {
+        addTag(sink, { key: 'ReservedBytesGif',
+          value: `image block ${frameW}x${frameH}, LZW minimum code size ${codeSize}`,
+          offset: i, length: 10 });
+      }
       const chain = subBlocks(dataStart + 1);
       if (!pushSegment(segments, { offset: i, length: chain.end - i, kind: 'IMAGE',
-        label: `image ${frameW}x${frameH}`, classification: 'image' })) return tooMany(i);
-      if (!chain.truncated && chain.count > 0) sawImage = true;
+        label: `image ${frameW}x${frameH}`,
+        classification: badFrame ? 'metadata' : 'image' })) return tooMany(i);
+      if (!badFrame && !chain.truncated && chain.count > 0) sawImage = true;
+      pendingGce = null;
       i = chain.end;
       continue;
     }
@@ -188,11 +218,16 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
     const label = b[i + 1]!;
     const chain = subBlocks(i + 2);
     const segLen = chain.end - i;
+    let lastPushed: Segment | null = null;
     const push = (kind: string, segLabel: string,
-      classification: Segment['classification'], icc = false): boolean =>
-      pushSegment(segments, { offset: i, length: segLen, kind, label: segLabel,
+      classification: Segment['classification'], icc = false,
+      duplicate = false): boolean => {
+      lastPushed = { offset: i, length: segLen, kind, label: segLabel,
         classification, preview: bytesPreview(chain.data),
-        ...(icc ? { icc: true } : {}) });
+        ...(icc ? { icc: true } : {}),
+        ...(duplicate ? { duplicate: true } : {}) };
+      return pushSegment(segments, lastPushed);
+    };
 
     if (label === 0xf9) { // graphic control: delay/transparency/disposal
       // Packed byte top 3 bits are reserved; canonical form alone
@@ -203,8 +238,13 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
           offset: i + 3, length: 1 });
       }
       const canonical = chain.first.byteLength === 4 && chain.count === 1 && !chain.truncated;
+      dropPendingGce('replaced by another GCE before any image');
       if (!push('GCE', 'graphic control extension',
-        canonical ? 'structural' : 'metadata')) return tooMany(i);
+        canonical ? 'structural' : 'metadata', false, true)) return tooMany(i);
+      // duplicate:true above only stops segment coalescing; this
+      // GCE is the live one until an image (or another GCE) comes.
+      const gceSeg = lastPushed as Segment | null;
+      if (gceSeg) { gceSeg.duplicate = false; pendingGce = gceSeg; }
       if (!canonical) {
         addTag(sink, { key: 'UnknownExtension',
           value: `graphic control extension with ${chain.count} sub-block(s), first ${chain.first.byteLength} bytes (spec: one 4-byte block)`,
@@ -234,8 +274,15 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
           && chain.data[11] === 1 && !chain.truncated) {
         // Exactly the loop-count block and nothing else: rendering.
         const loops = chain.data[12]! | (chain.data[13]! << 8);
+        const dupLoop = seenLoopExt;
+        seenLoopExt = true;
         if (!push('NETSCAPE', `${appId}${auth} loop extension (loops=${loops})`,
-          'structural')) return tooMany(i);
+          dupLoop ? 'metadata' : 'structural', false, dupLoop)) return tooMany(i);
+        if (dupLoop) {
+          addTag(sink, { key: 'UnknownExtension',
+            value: `duplicate loop extension (loops=${loops})`,
+            offset: i, length: segLen });
+        }
       } else if (appId === 'XMP Data' && auth === 'XMP') {
         if (!push('XMP', 'XMP application extension', 'metadata')) return tooMany(i);
         addTag(sink, { key: 'XMP', value: bytesPreview(payload, 200), offset: i, length: segLen });
@@ -267,6 +314,7 @@ export function parseGif(b: Uint8Array): Result<ParsedMedia> {
     i = chain.end;
   }
 
+  dropPendingGce('with no image block after it');
   if (sawTrailer && i < b.byteLength) {
     if (!pushSegment(segments, { offset: i, length: b.byteLength - i, kind: 'TRAILING',
       label: 'bytes after GIF trailer', classification: 'trailing',

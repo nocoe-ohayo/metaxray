@@ -49,6 +49,10 @@ function canonicalJpeg(b: Uint8Array, s: Segment): Uint8Array | null {
   const marker = b[s.offset + 1]!;
   const payload = b.subarray(s.offset + 4, s.offset + s.length);
   if (s.kind === 'SOF' && payload.byteLength >= 6) {
+    // Precision/components decoders reject: no canonical form to
+    // keep, drop it (output then has no SOF and scrub refuses).
+    if ((payload[0] !== 8 && payload[0] !== 12)
+        || payload[5] === 0 || payload[5]! > 4) return null;
     const want = 6 + 3 * payload[5]!;
     if (payload.byteLength >= want) return jpegSegment(marker, payload.subarray(0, want));
   }
@@ -139,13 +143,35 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
     return err('MALFORMED', `scrub output does not re-parse: ${again.error.message}`);
   }
   const damage = structuralDamage(again.value);
-  const noImage = damage.some((d) =>
-    /no scan data|no IDAT|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD/.test(d));
+  // A husk is not a scrubbed photo. The regex used to miss
+  // "PNG: no IHDR" / "no IHDR chunk" / "no valid dimensions" /
+  // "no meta/moov", so a PNG whose IHDR chunk type was overwritten
+  // scrubbed "ok" into a file no decoder opens. Any Missing*
+  // finding in the output means the same thing in every format.
+  const missing = again.value.findings.filter(
+    (f) => f.key.startsWith('Missing'));
+  const noImage = missing.length > 0 || damage.some((d) =>
+    /no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
   if (damage.length > 0) {
     r.value.warnings.push(`Scrub output still has structural damage: ${damage.join('; ')}`);
+  }
+  // Findings that survive scrub on purpose (unmapped HEIC mdat,
+  // IDAT that does not match IHDR, ...) must not be silent: the
+  // caller may only look at ok/warnings. Provenance kept by choice
+  // and a kept ICC profile are already warned about separately.
+  const retained = again.value.findings.filter((f) =>
+    !((opts.keepProvenance ?? true)
+      && (f.ruleId === 'META-C2PA-011' || f.ruleId === 'META-AI-012'))
+    && !(opts.keepIcc && f.ruleId === 'META-ICC-007'));
+  if (retained.length > 0) {
+    const shown = retained.slice(0, 4)
+      .map((f) => `${f.key} (${f.severity})`).join(', ');
+    r.value.warnings.push(
+      `Scrub output still has ${retained.length} finding(s): ${shown}`
+      + `${retained.length > 4 ? ', …' : ''} — not fully clean, check the re-audit.`);
   }
   return r;
 }
@@ -190,6 +216,9 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
       // rebuilt canonical when a trustworthy prefix exists.
       // keepIcc 只留验过结构的 ICC，假的照删
       const keepApp2Icc = opts.keepIcc && s.kind === 'APP2' && s.icc === true;
+      // Duplicate JFIF/Adobe/SOF: dropped outright, never rebuilt
+      // canonical (that would keep the second frame header).
+      if (s.duplicate) { removed.push(s.kind); continue; }
       if (s.classification === 'metadata' && keepProvenance && s.provenance) {
         keep.push(b.subarray(s.offset, s.offset + s.length));
         continue;
@@ -204,23 +233,78 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
       if (s.kind === 'SCAN') {
         // RST 序号改回 0..7 轮转；没 DRI 的 RST 直接删。
         // 重启点不动，只动号——藏在序号里的 bit 就没了。
+        // Fill bytes (FF runs) collapse to one FF: entropy data
+        // never needs FF FF (stuffed is FF00), so a run is pure
+        // encoding channel. Decoded pixels do not change.
         const bad = rstAnomalies(b, s.offset, s.offset + s.length, dri);
-        if (bad.length === 0) { keep.push(b.subarray(s.offset, s.offset + s.length)); continue; }
+        let hasFill = s.length > 0 && b[s.offset + s.length - 1] === 0xff;
+        for (let j = s.offset; !hasFill && j + 1 < s.offset + s.length; j++) {
+          if (b[j] === 0xff && b[j + 1] === 0xff) hasFill = true;
+        }
+        if (bad.length === 0 && !hasFill) {
+          keep.push(b.subarray(s.offset, s.offset + s.length)); continue;
+        }
+        const badAt = new Map(bad.map((a) => [a.offset, a.expected]));
         const parts: Uint8Array[] = [];
         let cursor = s.offset;
-        for (const a of bad) {
-          if (a.expected === null) {
-            parts.push(b.subarray(cursor, a.offset));
-            cursor = a.offset + 2;
-          } else {
-            parts.push(b.subarray(cursor, a.offset + 1),
-              new Uint8Array([0xd0 + a.expected]));
-            cursor = a.offset + 2;
+        let j = s.offset;
+        // Trailing FFs at the end of the scan segment are fill
+        // before the next marker (the marker's own FF is the next
+        // segment): entropy FF is always stuffed FF00, so a scan
+        // never legitimately ends in FF. Drop the whole run.
+        let end = s.offset + s.length;
+        while (end > s.offset && b[end - 1] === 0xff) end--;
+        while (j + 1 < end) {
+          j = b.indexOf(0xff, j);
+          if (j < 0 || j + 1 >= end) break;
+          const n = b[j + 1]!;
+          if (n === 0xff) {
+            // Drop this fill FF, keep the run's last FF + marker.
+            parts.push(b.subarray(cursor, j));
+            cursor = j + 1;
+            j += 1;
+            continue;
+          }
+          if (n >= 0xd0 && n <= 0xd7 && badAt.has(j)) {
+            const expected = badAt.get(j)!;
+            if (expected === null) {
+              parts.push(b.subarray(cursor, j));
+            } else {
+              parts.push(b.subarray(cursor, j + 1),
+                new Uint8Array([0xd0 + expected]));
+            }
+            cursor = j + 2;
+          }
+          j += 2;
+        }
+        parts.push(b.subarray(cursor, end));
+        keep.push(concat(parts));
+        if (bad.length > 0) removed.push('RST-sequence');
+        if (hasFill) removed.push('fill-bytes');
+        continue;
+      }
+      if ((s.kind === 'APP0' || s.kind === 'APP14')
+          && s.classification === 'image') {
+        // Kept JFIF/Adobe header, canonicalised: JFIF density back
+        // to 1x1 unit 0 (DPI is metadata, same as PNG pHYs), Adobe
+        // reserved flags zeroed. Version/transform stay.
+        const seg = new Uint8Array(b.subarray(s.offset, s.offset + s.length));
+        let changed = false;
+        if (s.kind === 'APP0' && seg.byteLength === 18) {
+          // payload at +4: JFIF\0 ver(2) unit(1) xdens(2) ydens(2) thumb(2)
+          if (seg[11] !== 0 || seg[12] !== 0 || seg[13] !== 1
+              || seg[14] !== 0 || seg[15] !== 1) {
+            seg[11] = 0; seg[12] = 0; seg[13] = 1; seg[14] = 0; seg[15] = 1;
+            changed = true;
           }
         }
-        parts.push(b.subarray(cursor, s.offset + s.length));
-        keep.push(concat(parts));
-        removed.push('RST-sequence');
+        if (s.kind === 'APP14' && seg.byteLength === 16) {
+          for (let k = 11; k <= 14; k++) {
+            if (seg[k] !== 0) { seg[k] = 0; changed = true; }
+          }
+        }
+        if (changed) removed.push(`${s.kind}-canonical`);
+        keep.push(seg);
         continue;
       }
       keep.push(b.subarray(s.offset, s.offset + s.length));
@@ -287,13 +371,39 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
         const data = b.subarray(s.offset + 8, s.offset + s.length - 4);
         // Short IHDR is padded to the canonical 13 (was rebuilt
         // short, so the output stayed malformed); long is truncated.
-        const canonical = s.kind === 'IHDR'
+        let canonical = s.kind === 'IHDR'
           ? (data.byteLength >= 13 ? data.subarray(0, 13)
             : concat([data, new Uint8Array(13 - data.byteLength)]))
           : s.kind === 'PLTE' ? data.subarray(0, Math.min(768, data.byteLength - (data.byteLength % 3)))
           : new Uint8Array(0);
+        if (s.kind === 'IHDR' && canonical.byteLength === 13) {
+          // Compression/filter only have one legal value (0) and
+          // interlace is 0/1: rewrite those bytes canonical. A bad
+          // colour-type/bit-depth combo has no safe rewrite; it
+          // stays, re-audit flags it, and scrub refuses the output.
+          canonical = new Uint8Array(canonical);
+          // Short IHDR padded with zeros left bit depth 0, which
+          // is not legal either: default the missing tail to
+          // 8-bit truecolour, no interlace.
+          if (data.byteLength <= 8) canonical[8] = 8;
+          if (data.byteLength <= 9) canonical[9] = 2;
+          canonical[10] = 0; canonical[11] = 0;
+          if (canonical[12]! > 1) canonical[12] = 0;
+        }
         keep.push(pngChunk(s.kind, canonical));
         removed.push(s.kind);
+        continue;
+      }
+      if (s.kind === 'acTL' && s.classification === 'metadata'
+          && s.length === 20
+          && !p.segments.some((x) => x.kind === 'IDAT' && x.offset < s.offset)) {
+        // Frame-count mismatch: rewrite num_frames to the real
+        // fcTL count instead of dropping acTL and orphaning frames.
+        const data = new Uint8Array(b.subarray(s.offset + 8, s.offset + 16));
+        const frames = p.segments.filter((x) => x.kind === 'fcTL').length;
+        new DataView(data.buffer).setUint32(0, frames, false);
+        keep.push(pngChunk('acTL', data));
+        removed.push('acTL-count');
         continue;
       }
       const drop = s.classification === 'trailing' || dropKinds.has(s.kind)
@@ -352,6 +462,11 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
         keep.push(head);
         continue;
       }
+      if (s.kind === 'IMAGE' && s.classification === 'metadata') {
+        // Zero-size / bad-LZW-code-size frame: not image data.
+        removed.push(s.kind);
+        continue;
+      }
       if (s.kind === 'IMAGE') {
         // Clear image-descriptor reserved bits, keep the rest verbatim.
         if (s.length > 9 && (b[s.offset + 9]! & 0x18) !== 0) {
@@ -363,6 +478,7 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
         }
         continue;
       }
+      if (s.duplicate) { removed.push(s.kind); continue; }
       if (s.kind === 'GCT' || s.kind === 'NETSCAPE' || s.kind === 'TRAILER') {
         keep.push(b.subarray(s.offset, s.offset + s.length));
         continue;
@@ -452,7 +568,17 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
         // ICC flag 只在真 ICC 真留下了才留，假 ICCP 被删 flag 也清
         const iccKept = opts.keepIcc && segs.some((x) => x.kind === 'ICCP' && x.icc);
         if (!iccKept) flags &= ~VP8X_FLAG.ICC;
-        if (keptFrames === 0) flags &= ~VP8X_FLAG.ANIM;
+        // Alpha/animation flags describe chunks that actually
+        // survive: set them when the chunk stays, clear when the
+        // orphan chunk was dropped. A flag pointing at nothing is
+        // both invalid and a free bit.
+        const alphKept = segs.some((x) =>
+          (x.kind === 'ALPH' || x.kind === 'ANMF/ALPH')
+          && x.classification === 'image' && !x.duplicate);
+        flags = alphKept ? flags | VP8X_FLAG.ALPHA
+          : flags & ~VP8X_FLAG.ALPHA;
+        flags = keptFrames > 0 ? flags | VP8X_FLAG.ANIM
+          : flags & ~VP8X_FLAG.ANIM;
         data[0] = flags;
         // Reserved payload bytes 1-3 must be zero.
         for (let k = 1; k < Math.min(4, data.byteLength); k++) data[k] = 0;

@@ -49,6 +49,9 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   // unused carrier decoders ignore; it used to audit clean and
   // survive scrub verbatim.
   let imageForm: string | null = null;
+  // ALPH sub-chunks per frame, judged after the frame is parsed:
+  // alpha data only renders next to a lossy VP8 image chunk.
+  const frameAlph: Array<{ seg: Segment; frameImage: string | null }> = [];
   // Pad/reserved bytes that are nonzero get reclassified as metadata
   // in the coverage accounting, not hidden inside the image chunk.
   const reservedIntervals: CoverageInterval[] = [];
@@ -111,6 +114,8 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         classification: 'metadata', priority: 2 });
     }
     let frameHasImage = false;
+    let frameImageType: string | null = null;
+    const alphSegs: Segment[] = [];
     let j = start + 8 + 16;
     let okParse = true;
     const seenSub = new Set<string>();
@@ -130,10 +135,28 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       if (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH') seenSub.add(sub);
       if ((sub === 'VP8 ' || sub === 'VP8L') && !duplicateSub) frameHasImage = true;
       const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed || misplaced || duplicateSub;
-      if (!pushSegment(segments, { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
+      const subSeg: Segment = { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
         label: `ANMF/${sub}`, classification: meta ? 'metadata' : 'image',
         preview: bytesPreview(subData), ...(duplicateSub ? { duplicate: true } : {}),
-        ...(sub === 'ICCP' && isIccProfile(subData) ? { icc: true } : {}) })) return false;
+        ...(sub === 'ICCP' && isIccProfile(subData) ? { icc: true } : {}) };
+      if (!pushSegment(segments, subSeg)) return false;
+      if (sub === 'ALPH' && !duplicateSub) alphSegs.push(subSeg);
+      if ((sub === 'VP8 ' || sub === 'VP8L') && !duplicateSub) {
+        frameImageType = sub;
+        // VP8L version bits / dimensions inside a frame count too;
+        // scrub already cleared the bits, audit said nothing.
+        if (sub === 'VP8L' && subLen >= 5 && subData[0] === 0x2f) {
+          const bits = subData[1]! | (subData[2]! << 8)
+            | (subData[3]! << 16) | (subData[4]! << 24);
+          upper = maxDims(upper, (bits & 0x3fff) + 1,
+            ((bits >>> 14) & 0x3fff) + 1);
+          if ((bits >>> 29) !== 0) {
+            addTag(sink, { key: 'ReservedBytesVP8L',
+              value: `ANMF/VP8L version bits ${bits >>> 29}`,
+              offset: j + 12, length: 1 });
+          }
+        }
+      }
       checkPad(j, subLen, end, `ANMF/${sub.trim()}`);
       if (duplicateSub) {
         addTag(sink, { key: `DuplicateChunkANMF${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
@@ -143,6 +166,9 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         tagChunk(sub, subData, j, 8 + subLen);
       }
       j += 8 + subLen + (subLen % 2);
+    }
+    for (const seg of alphSegs) {
+      frameAlph.push({ seg, frameImage: frameImageType });
     }
     if (!frameHasImage) {
       // A frame with no image sub-chunk is not image data; it used
@@ -264,6 +290,60 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
       return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, trailingStart);
     }
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: trailingStart, length: b.byteLength - trailingStart, key: 'TrailingBytes', preview: bytesPreview(b.subarray(trailingStart)), remediation: 'Truncate to RIFF size (either mode)' });
+  }
+  // Orphan alpha/animation chunks and VP8X flags that do not match
+  // the chunks present. ALPH only renders next to a lossy VP8 chunk
+  // in an extended (VP8X) file; next to VP8L (alpha already inside)
+  // or with no image at all it is an unused carrier — it used to
+  // audit clean and survive scrub byte for byte.
+  {
+    const vp8x = segments.find((s) => s.kind === 'VP8X' && !s.duplicate);
+    const flags = vp8x && vp8x.length > 8 ? b[vp8x.offset + 8]! : 0;
+    const hasAnmf = segments.some((s) => s.kind === 'ANMF');
+    const hasAlph = segments.some(
+      (s) => s.kind === 'ALPH' || s.kind === 'ANMF/ALPH');
+    for (const s of segments) {
+      if (s.kind === 'ALPH' && !s.duplicate
+          && !(vp8x && imageForm === 'VP8 ')) {
+        s.classification = 'metadata';
+        addTag(sink, { key: 'UnknownChunkALPH',
+          value: `ALPH chunk with no VP8 image to attach to: ${s.preview ?? ''}`,
+          offset: s.offset, length: s.length });
+      }
+      if (s.kind === 'ANIM' && !s.duplicate && !hasAnmf) {
+        s.classification = 'metadata';
+        addTag(sink, { key: 'UnknownChunkANIM',
+          value: 'ANIM chunk with no ANMF frames',
+          offset: s.offset, length: s.length });
+      }
+    }
+    for (const fa of frameAlph) {
+      if (!(vp8x && fa.frameImage === 'VP8 ')) {
+        fa.seg.classification = 'metadata';
+        addTag(sink, { key: 'UnknownChunkALPH',
+          value: 'ANMF/ALPH with no VP8 frame image to attach to',
+          offset: fa.seg.offset, length: fa.seg.length });
+      }
+    }
+    if (vp8x) {
+      const mismatch: string[] = [];
+      if ((flags & VP8X_FLAG.ALPHA) && !hasAlph) mismatch.push('alpha flag set, no ALPH chunk');
+      if (!(flags & VP8X_FLAG.ALPHA) && hasAlph
+          && segments.some((s) => (s.kind === 'ALPH' || s.kind === 'ANMF/ALPH')
+            && s.classification === 'image')) {
+        mismatch.push('ALPH chunk present, alpha flag clear');
+      }
+      if ((flags & VP8X_FLAG.ICC)
+          && !segments.some((s) => s.kind === 'ICCP')) {
+        mismatch.push('ICC flag set, no ICCP chunk');
+      }
+      if ((flags & VP8X_FLAG.ANIM) && !hasAnmf) mismatch.push('animation flag set, no ANMF frames');
+      if (!(flags & VP8X_FLAG.ANIM) && hasAnmf) mismatch.push('ANMF frames present, animation flag clear');
+      for (const m of mismatch) {
+        addTag(sink, { key: 'ReservedBytesVP8X', value: m,
+          offset: vp8x.offset + 8, length: 1 });
+      }
+    }
   }
   if (!sawImage) {
     extra.push({ ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH',

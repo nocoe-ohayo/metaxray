@@ -30,6 +30,12 @@ function propertyValues(xml: string, name: string): string[] {
   for (const m of xml.matchAll(attr)) out.push((m[1] ?? m[2] ?? '').trim());
   const elem = new RegExp(`<[^>]*:?${name}(?:\\s[^>]*)?>([^<]+)</`, 'g');
   for (const m of xml.matchAll(elem)) out.push(m[1]!.trim());
+  // CDATA form: <exif:GPSLatitude><![CDATA[37,46.500N]]></...> —
+  // the plain element regex stops at the '<' of the CDATA opener,
+  // so the coordinate used to hide inside the generic XMP finding.
+  const cdata = new RegExp(
+    `<[^>]*:?${name}(?:\\s[^>]*)?>\\s*<!\\[CDATA\\[([^\\]]*)\\]\\]>`, 'g');
+  for (const m of xml.matchAll(cdata)) out.push(m[1]!.trim());
   return out;
 }
 

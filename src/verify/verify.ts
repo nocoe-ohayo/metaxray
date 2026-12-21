@@ -28,7 +28,7 @@ export function structuralDamage(p: ParsedMedia): string[] {
   for (const f of p.findings) {
     if (f.key === 'MissingEOI' || f.key === 'MissingIEND'
         || f.key === 'MissingScanData' || f.key === 'MissingImageData'
-        || f.key === 'MissingTrailer'
+        || f.key === 'MissingTrailer' || f.key === 'UnknownChunkIHDR'
         || f.key.startsWith('CrcMismatch')) out.push(f.preview);
   }
   if (p.format === 'jpeg') {

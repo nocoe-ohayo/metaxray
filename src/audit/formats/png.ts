@@ -179,6 +179,7 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   // 先扫一遍 chunk 头：第一块 PLTE 有几条、IDAT 在哪。tRNS/hIST
   // 合不合法得跟 PLTE 对，单趟走的时候 PLTE 可能还没出现/已过去。
   let plteEntries = -1; let plteAt = -1; let idatAt = -1;
+  let actlAt = -1; let actlFrames = -1; let fctlCount = 0;
   {
     let j = 8;
     const u32at = (o: number): number =>
@@ -188,10 +189,20 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       if (l > b.byteLength || j + 12 + l > b.byteLength) break;
       if (t === 'PLTE' && plteAt < 0) { plteAt = j; plteEntries = Math.floor(l / 3); }
       if (t === 'IDAT' && idatAt < 0) idatAt = j;
+      if (t === 'acTL' && actlAt < 0) {
+        actlAt = j;
+        if (l >= 4) actlFrames = u32at(j + 8);
+      }
+      if (t === 'fcTL') fctlCount++;
       j += 12 + l;
       if (t === 'IEND') break;
     }
   }
+  // APNG chunks are only animation data when an acTL before the
+  // first IDAT declares the animation. An fdAT/fcTL without one is
+  // an unused carrier every PNG decoder skips — it used to audit
+  // clean and survive scrub with whatever was inside.
+  const apngOk = actlAt >= 0 && (idatAt < 0 || actlAt < idatAt);
   const seenSingleton = new Set<string>();
   let i = 8; let sawIend = false;
   const u32 = (o: number): number => ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
@@ -235,8 +246,35 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       || ((SAFE_ANCILLARY.has(type) || META.has(type)) && SAFE_LENGTHS[type] !== undefined
         && !SAFE_LENGTHS[type]!(len));
     if (badSafeLength) warnings.push(`PNG: ${type} length ${len} violates spec; treated as metadata carrier`);
+    const orphanApng = (type === 'acTL' || type === 'fcTL' || type === 'fdAT')
+      && !apngOk;
+    // acTL frame count that does not match the fcTL count is a
+    // broken animation declaration (decoders wait for frames that
+    // never come, or ignore extras). Scrub rewrites the count.
+    const actlMismatch = type === 'acTL' && apngOk && !badSafeLength
+      && actlFrames !== fctlCount;
+    // IHDR field validity: an invalid colour type / bit depth made
+    // the IDAT size check uncomputable, so a stash after the zlib
+    // stream audited clean. Compression/filter have exactly one
+    // legal value (0), interlace is 0 or 1.
+    let ihdrInvalid = '';
+    if (type === 'IHDR' && len >= 13 && !seenSingleton.has('IHDR')) {
+      const w = u32(i + 8); const h = u32(i + 12);
+      const bd = data[8]!; const ct = data[9]!;
+      const depths: Record<number, number[]> = {
+        0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8],
+        4: [8, 16], 6: [8, 16],
+      };
+      if (w === 0 || h === 0) ihdrInvalid = `zero dimension ${w}x${h}`;
+      else if (!depths[ct]?.includes(bd)) {
+        ihdrInvalid = `bit depth ${bd} / colour type ${ct} is not a legal combination`;
+      } else if (data[10] !== 0) ihdrInvalid = `compression method ${data[10]}`;
+      else if (data[11] !== 0) ihdrInvalid = `filter method ${data[11]}`;
+      else if (data[12]! > 1) ihdrInvalid = `interlace method ${data[12]}`;
+    }
     const unknownAncillary = isAncillary(type) && !META.has(type)
-      && (!SAFE_ANCILLARY.has(type) || badSafeLength);
+      && (!SAFE_ANCILLARY.has(type) || badSafeLength || orphanApng
+        || actlMismatch);
     // Unknown critical chunk (uppercase first letter): decoders must
     // refuse the file, and we cannot prove it is rendering data.
     const unknownCritical = !isAncillary(type) && !KNOWN_CRITICAL.has(type);
@@ -273,7 +311,7 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     // copy was free DoS work, so only the first is validated.
     const iccOk = type === 'iCCP' && !duplicate && validIccp(data, inflateBudget);
     if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
-      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate || type === 'hIST' ? 'metadata' : 'image',
+      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate || type === 'hIST' || ihdrInvalid ? 'metadata' : 'image',
       preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}),
       ...(dedicatedProv ? { provenance: true } : {}),
       ...(iccOk ? { icc: true } : {}) })) {
@@ -311,10 +349,17 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
       for (const hit of provHits) {
         addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), offset: i, length: 12 + len });
       }
+    } else if (ihdrInvalid) {
+      addTag(sink, { key: 'UnknownChunkIHDR',
+        value: `invalid IHDR: ${ihdrInvalid}`, offset: i, length: 12 + len });
     } else if (unknownCritical || badCriticalLength) {
       addTag(sink, { key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (unknownAncillary) {
-      addTag(sink, { key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+      addTag(sink, { key: `AncillaryChunk${type}`,
+        value: orphanApng ? `${type} without a preceding acTL (not animation data): ${bytesPreview(data, 80)}`
+          : actlMismatch ? `acTL declares ${actlFrames} frame(s), file has ${fctlCount} fcTL`
+          : bytesPreview(data, 120),
+        offset: i, length: 12 + len });
     } else if (type === 'hIST') {
       addTag(sink, { key: 'HistogramChunk',
         value: badHist ? `hIST inconsistent with PLTE (${len} bytes)`

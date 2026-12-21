@@ -7,6 +7,7 @@ import {
 } from '../../types.js';
 import { TAG_NAMES, GPS_NAMES, TIFF_TYPE_SIZE } from '../exif.js';
 import { isIccProfile } from '../icc.js';
+import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
 import { xmpTags } from '../xmp.js';
 import {
@@ -110,6 +111,53 @@ function jpegTablesSuspicious(data: Uint8Array): boolean {
     i += 2 + len;
   }
   return true; // no EOI
+}
+
+/** APPn/COM/unknown segment payload ranges inside a JPEG stream
+ *  riding in a TIFF strip/tile (Compression 6/7). The strip is
+ *  copied byte-for-byte by the rebuild, so an EXIF APP1 in there
+ *  used to audit clean and survive scrub as "pixels". Ranges are
+ *  relative to the strip start; marker + length stay, payload is
+ *  what gets reported / zeroed. */
+const JPEG_RENDERING_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb,
+  0xcd, 0xce, 0xcf, 0xc4, 0xcc, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf,
+]);
+function jpegCarrierRanges(
+  data: Uint8Array,
+): Array<{ offset: number; length: number; marker: number }> {
+  const out: Array<{ offset: number; length: number; marker: number }> = [];
+  if (data.byteLength < 4 || data[0] !== 0xff || data[1] !== 0xd8) return out;
+  let i = 2;
+  while (i + 1 < data.byteLength && out.length < 64) {
+    if (data[i] !== 0xff) break;
+    let m = data[i + 1]!;
+    while (m === 0xff && i + 2 < data.byteLength) { i++; m = data[i + 1]!; }
+    if (m === 0xd9) break;
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { i += 2; continue; }
+    if (i + 4 > data.byteLength) break;
+    const len = (data[i + 2]! << 8) | data[i + 3]!;
+    if (len < 2 || i + 2 + len > data.byteLength) break;
+    if (!JPEG_RENDERING_MARKERS.has(m)) {
+      out.push({ offset: i + 4, length: len - 2, marker: m });
+    }
+    i += 2 + len;
+    if (m === 0xda) {
+      // Entropy data: skip to the next real marker (inter-scan
+      // APPn/COM segments are carriers too).
+      let j = i;
+      while (j + 1 < data.byteLength) {
+        j = data.indexOf(0xff, j);
+        if (j < 0 || j + 1 >= data.byteLength) { j = data.byteLength; break; }
+        const n = data[j + 1]!;
+        if (n === 0x00 || (n >= 0xd0 && n <= 0xd7)) { j += 2; continue; }
+        if (n === 0xff) { j += 1; continue; }
+        break;
+      }
+      i = j;
+    }
+  }
+  return out;
 }
 
 interface TiffEntry {
@@ -297,6 +345,35 @@ function walkTiff(b: Uint8Array): Result<TiffWalk> {
         push({ offset: off, length: len, kind: kind === 'page' ? segKind : 'SUBIFD-DATA',
           label: kind === 'page' ? `${segKind.toLowerCase()} data` : 'SubIFD image data',
           classification: kind === 'page' ? 'image' : 'metadata' });
+        // JPEG-compressed strip/tile: APPn/COM segments inside the
+        // JPEG stream are metadata, not pixels.
+        const compEntry = entries.find((e) => e.tag === 259 && !e.duplicate);
+        const compression = compEntry ? (readNums(compEntry, 1)[0] ?? 0) : 0;
+        if (kind === 'page' && (compression === 6 || compression === 7)) {
+          const blob = b.subarray(off, off + len);
+          for (const r of jpegCarrierRanges(blob)) {
+            const payload = blob.subarray(r.offset, r.offset + r.length);
+            if (payload.every((x) => x === 0)) continue; // scrubbed already
+            const isExif = r.marker === 0xe1 && payload.byteLength >= 6
+              && payload[0] === 0x45 && payload[1] === 0x78
+              && payload[2] === 0x69 && payload[3] === 0x66;
+            if (isExif) {
+              const ex = parseExif(payload.subarray(6), off + r.offset + 6);
+              addTags(w.sink, ex.tags);
+              if (ex.tags.length === 0) {
+                addTag(w.sink, { key: 'MakerNote',
+                  value: `EXIF in JPEG ${segKind.toLowerCase()}: ${bytesPreview(payload, 80)}`,
+                  offset: off + r.offset, length: r.length });
+              }
+            } else {
+              addTag(w.sink, {
+                key: r.marker >= 0xe0 && r.marker <= 0xef
+                  ? `AppSegmentAPP${r.marker - 0xe0}` : 'Comment',
+                value: `JPEG segment in TIFF ${segKind.toLowerCase()}: ${bytesPreview(payload, 100)}`,
+                offset: off + r.offset, length: r.length });
+            }
+          }
+        }
       }
     }
     // Embedded JPEG thumbnail (JPEGInterchangeFormat + length).
@@ -690,7 +767,21 @@ export function rebuildTiff(b: Uint8Array, keepIcc: boolean): Result<TiffRebuild
               `TIFF: ${kind} ${k} extent overlaps ${clash.kind} `
               + `(${clash.classification}) at ${clash.offset}; cannot rebuild faithfully`, off);
           }
-          blobs.push(b.subarray(off, off + len));
+          const compEntry = page.entries.find(
+            (x) => x.tag === 259 && !x.duplicate);
+          const compression = compEntry ? (numsOf(compEntry, 1)[0] ?? 0) : 0;
+          let blob = b.subarray(off, off + len);
+          if (compression === 6 || compression === 7) {
+            const ranges = jpegCarrierRanges(blob);
+            if (ranges.length > 0) {
+              blob = new Uint8Array(blob);
+              for (const r of ranges) blob.fill(0, r.offset, r.offset + r.length);
+              if (!removed.includes('strip-jpeg-app')) {
+                removed.push('strip-jpeg-app');
+              }
+            }
+          }
+          blobs.push(blob);
           blobKinds.push(kind);
         }
         sawData = true;

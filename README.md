@@ -12,7 +12,7 @@ your photo has gps inside. also serial number. also thumbnail
 you deleted?? still there bro. this thing find them and cut them.
 
 jpeg png webp heic avif gif tiff. ok all of them now.
-208 tests. i test a lot because parser bug = leak still there.
+228 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

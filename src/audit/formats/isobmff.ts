@@ -622,6 +622,7 @@ function fixedBoxTail(b: Uint8Array, n: BoxNode): { offset: number; length: numb
     case 'trex': return tailFrom(20);
     case 'mehd': return tailFrom(p[0] === 1 ? 12 : 8);
     case 'lsel': return tailFrom(2);
+    case 'rloc': return tailFrom(12); // fullbox + x/y offsets
     case 'pixi': return p.byteLength >= 5 ? tailFrom(5 + p[4]!) : null;
     default: return null;
   }
@@ -978,6 +979,24 @@ function subtractProtected(r: Range, prot: Range[]): Range[] {
   return parts.filter((x) => x.length > 0);
 }
 
+/** auxC payload: fullbox + aux_type (NUL-terminated URN) + subtype.
+ *  The type string is free text in a box scrub used to protect
+ *  wholesale, so anything could ride there. A real aux type is a
+ *  short URN (alpha/depth/gain-map identifiers); anything else is
+ *  a carrier. Returns the offending text, or null when it is a URN. */
+function auxcCarrierText(b: Uint8Array, n: BoxNode): string | null {
+  const payload = boxPayload(b, n);
+  if (payload.byteLength <= 4 || allZero(payload)) return null;
+  const body = payload.subarray(4);
+  const nul = body.indexOf(0);
+  const typeBytes = nul >= 0 ? body.subarray(0, nul) : body;
+  const type = [...typeBytes].map((c) => String.fromCharCode(c)).join('');
+  if (nul > 0 && /^urn:[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(type)) {
+    return null;
+  }
+  return bytesPreview(body, 100);
+}
+
 export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   const brand = isobmffBrand(b);
   if (!brand) return err('MALFORMED', 'ISO-BMFF: missing ftyp box');
@@ -1123,6 +1142,13 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
           upper = maxDims(upper, u16be(payload, o + 32), u16be(payload, o + 34));
         }
         o += size;
+      }
+    } else if (n.type === 'auxC') {
+      const carrier = auxcCarrierText(b, n);
+      if (carrier !== null) {
+        addTag(sink, { key: 'UnknownBoxauxC',
+          value: `aux_type is not a URN: ${carrier}`,
+          offset: n.offset, length: n.size });
       }
     } else if (n.type === 'emsg') {
       // Event message boxes carry free text (scheme/value strings).
@@ -1562,15 +1588,8 @@ export function planIsobmffScrub(
       } else if (colourType !== 'nclx' && colourType !== 'nclc') {
         zero(n.offset + n.headerSize, n.size - n.headerSize, 'colr');
       }
-    } else if (n.type === 'irot' || n.type === 'imir') {
-      const at = n.offset + n.headerSize;
-      if (at < n.offset + n.size) {
-        const keepMask = n.type === 'irot' ? 0x03 : 0x01;
-        if ((b[at]! & ~keepMask) !== 0) {
-          patches.push({ offset: at, value: b[at]! & keepMask });
-          removed.push(`${n.type}-reserved`);
-        }
-      }
+    } else if (n.type === 'auxC' && auxcCarrierText(b, n) !== null) {
+      zero(n.offset + n.headerSize, n.size - n.headerSize, 'auxC');
     } else if (n.type === 'irot' || n.type === 'imir') {
       const at = n.offset + n.headerSize;
       if (at < n.offset + n.size) {

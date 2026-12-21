@@ -20,7 +20,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // pHYs is just DPI, but Mode A deletes it, so report it (LOW) too.
   // Density/resolution is just DPI (PNG pHYs, TIFF X/YResolution), but
   // Mode A deletes it, so report it (LOW) too.
-  { re: /^(pHYs|XResolution|YResolution|ResolutionUnit)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
+  { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
   // CRC 对不上 = 内容不可信，不能当干净文件放行
   { re: /^CrcMismatch/, ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH', remediation: 'Scrub rewrites chunk CRCs; verify image decodes' },
   // Free text is where people paste addresses, names and serials by hand.

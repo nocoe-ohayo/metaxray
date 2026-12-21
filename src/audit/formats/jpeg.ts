@@ -92,6 +92,8 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
   let dimensions: ParsedMedia['dimensions'];
   let upper: ParsedMedia['pixelUpperBound'];
   let dri = 0; let sawSos = false; let rstBad = 0; let rstBadAt = -1;
+  let fillBytes = 0; let fillAt = -1;
+  let seenJfif = false; let seenAdobe = false; let seenSof = false;
   const iccSegs: Array<{ seg: Segment; seq: number; total: number; chunk: Uint8Array }> = [];
   const app11Segs: Array<{ seg: Segment; payload: Uint8Array }> = [];
   let i = 2; let sawEoi = false;
@@ -165,7 +167,15 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
         if (j < 0 || j + 1 >= b.byteLength) { scanEnd = b.byteLength; break; }
         const n = b[j + 1]!;
         if (n === 0x00 || (n >= 0xd0 && n <= 0xd7)) { j += 2; continue; }
-        if (n === 0xff) { j += 1; continue; } // fill byte
+        if (n === 0xff) {
+          // Fill byte inside the scan: decoders skip any number of
+          // them, so the count is a free encoding channel. Outside
+          // the scan these land in coverage as unaccounted; inside,
+          // the SCAN segment used to swallow them whole (audit 0,
+          // scrub kept them). Count them; scrub collapses FF runs.
+          fillBytes++; if (fillAt < 0) fillAt = j;
+          j += 1; continue;
+        }
         scanEnd = j; foundMarker = true; break;
       }
       // SOS header is 1 + 2*components + 3 bytes; a longer header is a
@@ -201,9 +211,38 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     const isJfif = m === 0xe0 && startsWithAscii(payload, 'JFIF\0');
     const jfifThumb = isJfif && payload.byteLength >= 14
       ? payload[12]! * payload[13]! : 0;
-    const jfifClean = isJfif && payload.byteLength === 14 && jfifThumb === 0;
+    // A second canonical JFIF/Adobe header, or one wedged between
+    // scans, is not a header any more: count and position encode
+    // data, and decoders ignore it. It used to audit clean and
+    // survive scrub verbatim, as many copies as you liked.
+    const jfifDup = isJfif && (seenJfif || sawSos);
+    const adobeDup = m === 0xee && startsWithAscii(payload, 'Adobe')
+      && (seenAdobe || sawSos);
+    if (isJfif) seenJfif = true;
+    if (m === 0xee && startsWithAscii(payload, 'Adobe')) seenAdobe = true;
+    const jfifClean = isJfif && payload.byteLength === 14 && jfifThumb === 0
+      && !jfifDup;
     const adobeClean = m === 0xee && payload.byteLength === 12
-      && startsWithAscii(payload, 'Adobe');
+      && startsWithAscii(payload, 'Adobe') && !adobeDup;
+    // JFIF density is DPI, same deal as PNG pHYs: report it (LOW),
+    // scrub rewrites it to 1x1. Adobe flags0/flags1 are reserved
+    // and should be zero; nonzero is a 4-byte stash in a kept segment.
+    const jfifDensity = jfifClean
+      && (payload[7] !== 0
+        || ((payload[8]! << 8) | payload[9]!) !== 1
+        || ((payload[10]! << 8) | payload[11]!) !== 1);
+    const adobeFlags = adobeClean
+      && (payload[7] !== 0 || payload[8] !== 0
+        || payload[9] !== 0 || payload[10] !== 0);
+    // One frame per file: a second SOF is a carrier behind a trusted
+    // marker (and must not coalesce with the first in the segment
+    // list). Precision is 8 or 12, components 1-4; anything else is
+    // not a frame decoders will accept.
+    const sofDup = SOF.has(m) && seenSof;
+    if (SOF.has(m)) seenSof = true;
+    const sofBad = SOF.has(m) && payload.byteLength >= 6
+      && (payload[0] !== 8 && payload[0] !== 12
+        || payload[5] === 0 || payload[5]! > 4);
     // Fixed-form image segments must tile exactly, else the tail is a
     // stash: SOF/DHP are 6 + 3*components, DQT/DHT are table
     // sequences, DAC is a sequence of 2-byte conditioning entries,
@@ -216,7 +255,8 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
       || (m === 0xcc && (payload.byteLength < 2 || payload.byteLength % 2 !== 0))
       || (m === 0xdf && payload.byteLength !== 1)
       || ((m === 0xdd || m === 0xdc) && payload.byteLength !== 2);
-    const meta = (isApp && !jfifClean && !adobeClean) || m === 0xfe || unknown || badForm;
+    const meta = (isApp && !jfifClean && !adobeClean) || m === 0xfe || unknown
+      || badForm || sofDup || sofBad;
     // Provenance: APP11 is the C2PA/JUMBF carrier in JPEG, COM is
     // where SD parameter blocks ride. Both are dedicated carriers
     // (kept by default, user's call); XMP-embedded provenance is
@@ -235,14 +275,31 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     if (!dedicatedProv && !isExifSeg) provHits = [];
     const seg: Segment = { offset: i, length: 2 + len, kind, label: kind,
       classification: meta ? 'metadata' : 'image', preview: bytesPreview(payload),
-      ...(dedicatedProv ? { provenance: true } : {}) };
+      ...(dedicatedProv ? { provenance: true } : {}),
+      ...(sofDup || jfifDup || adobeDup ? { duplicate: true } : {}) };
     if (!pushSegment(segments, seg)) return tooMany();
     if (m === 0xeb) app11Segs.push({ seg, payload });
     if (m === 0xe2 && startsWithAscii(payload, 'ICC_PROFILE\0') && payload.byteLength >= 14) {
       iccSegs.push({ seg, seq: payload[12]!, total: payload[13]!,
         chunk: payload.subarray(14) });
     }
-    if (unknown) {
+    if (sofDup || jfifDup || adobeDup) {
+      addTag(sink, { key: `DuplicateChunk${kind}`,
+        value: `duplicate ${kind} segment: ${bytesPreview(payload, 80)}`,
+        offset: i, length: 2 + len });
+    } else if (sofBad) {
+      addTag(sink, { key: 'UnknownMarkerSOF',
+        value: `SOF precision ${payload[0]}, ${payload[5]} component(s) — not a decodable frame`,
+        offset: i, length: 2 + len });
+    } else if (jfifDensity) {
+      addTag(sink, { key: 'JFIFDensity',
+        value: `${(payload[8]! << 8) | payload[9]!}x${(payload[10]! << 8) | payload[11]!} unit=${payload[7]}`,
+        offset: i, length: 2 + len });
+    } else if (adobeFlags) {
+      addTag(sink, { key: 'ReservedBytesAdobe',
+        value: `Adobe APP14 reserved flags ${bytesPreview(payload.subarray(7, 11))}`,
+        offset: i, length: 2 + len });
+    } else if (unknown) {
       addTag(sink, { key: `UnknownMarker${kind}`, value: bytesPreview(payload, 120), offset: i, length: 2 + len });
     } else if (badForm) {
       addTag(sink, { key: `UnknownMarker${kind}`, value: `malformed ${kind} segment (${payload.byteLength} bytes): ${bytesPreview(payload, 80)}`, offset: i, length: 2 + len });
@@ -339,6 +396,11 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     addTag(sink, { key: 'RestartMarker',
       value: `${rstBad} restart marker(s) out of sequence or without DRI`,
       offset: rstBadAt, length: 2 });
+  }
+  if (fillBytes > 0) {
+    addTag(sink, { key: 'FillBytesJPEG',
+      value: `${fillBytes} fill byte(s) inside scan data`,
+      offset: fillAt, length: fillBytes });
   }
   // 没 EOI / 没 scan 的 JPEG 不是"干净"，是截断/损坏。以前只给
   // warning，分数 0，CLI 还退出 0——现在给 finding。

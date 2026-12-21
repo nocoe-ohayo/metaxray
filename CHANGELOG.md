@@ -8,6 +8,24 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Byte-coverage accounting: every byte is attributed to image /
+  structural / metadata / trailing, and nonzero bytes no structure
+  explains (HEIC `mdat`/`idat` gaps between item extents, RIFF/PNG
+  leftovers, JPEG marker fill) are reported as META-UNACCOUNTED-010
+  (HIGH) and zeroed/truncated by Mode A; counts and percentage ride
+  in the UI, JSON receipt (`byte_coverage`), and HTML report. HEIC
+  image-sequence sample extents (stco/stsz/stsc) count as image data;
+  unmappable/fragmented layouts account `mdat` wholesale with a
+  warning instead of zeroing frames. Mode B now refuses declared
+  dimensions over 40 MP *before* decoding (was 100 MP, checked only
+  after decode) and re-checks the decoded bitmap. Duplicate singleton
+  chunks (PNG IHDR/PLTE/rendering ancillaries, WebP VP8X/ANIM/image
+  chunks) are reported and dropped, first copy kept — a second IHDR
+  no longer rewrites colour type/dimensions. Nonzero WebP pad bytes
+  and VP8X reserved bytes/flag bits are reported and zeroed; JPEG
+  DAC/DHP/EXP fixed forms are validated and rebuilt canonical;
+  count-driven HEIC box tails and reserved FullBox flags likewise.
+
 - Second adversarial round: segment/chunk floods (262k empty COM) now
   coalesce and cap at 4096 segments / 4096 tags / 1024 aggregated
   findings; UI/HTML rendering and JSON export are capped. Progressive

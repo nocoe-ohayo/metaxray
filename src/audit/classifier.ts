@@ -12,7 +12,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // pHYs is just DPI, but Mode A deletes it, so report it (LOW) too.
   { re: /^pHYs$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip pHYs density chunk' },
   // Free text is where people paste addresses, names and serials by hand.
-  { re: /(Comment|Description|Author|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags)/i,
+  { re: /(Comment|Description|Author|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad)/i,
     ruleId: 'META-TEXT-009', severity: 'MEDIUM', remediation: 'Strip free-text / unknown metadata carriers' },
 ];
 

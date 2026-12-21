@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 // Markers with a known rendering/structural role and a length field.
@@ -96,7 +97,9 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     const unknown = !isApp && !KNOWN_LENGTH_MARKERS.has(m);
     const kind = m === 0xda ? 'SOS' : m === 0xfe ? 'COM' : isApp ? `APP${m - 0xe0}`
       : SOF.has(m) ? 'SOF' : `FF${m.toString(16).toUpperCase().padStart(2, '0')}`;
-    if (SOF.has(m) && payload.byteLength >= 5) {
+    if (SOF.has(m) && payload.byteLength >= 5 && !dimensions) {
+      // First SOF wins: a later frame header must not shrink the
+      // declared size Mode B checks before decoding.
       dimensions = { height: (payload[1]! << 8) | payload[2]!, width: (payload[3]! << 8) | payload[4]! };
     }
     if (m === 0xda) {
@@ -145,13 +148,16 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     const adobeClean = m === 0xee && payload.byteLength === 12
       && startsWithAscii(payload, 'Adobe');
     // Fixed-form image segments must tile exactly, else the tail is a
-    // stash: SOF is 6 + 3*components, DQT/DHT are table sequences,
-    // DRI is exactly 2, DNL exactly 2.
+    // stash: SOF/DHP are 6 + 3*components, DQT/DHT are table
+    // sequences, DAC is a sequence of 2-byte conditioning entries,
+    // EXP is exactly 1, DRI/DNL exactly 2.
     const badForm =
-      (SOF.has(m) && (payload.byteLength < 6
+      ((SOF.has(m) || m === 0xde) && (payload.byteLength < 6
         || payload.byteLength !== 6 + 3 * payload[5]!))
       || (m === 0xdb && !validDqt(payload))
       || (m === 0xc4 && !validDht(payload))
+      || (m === 0xcc && (payload.byteLength < 2 || payload.byteLength % 2 !== 0))
+      || (m === 0xdf && payload.byteLength !== 1)
       || ((m === 0xdd || m === 0xdc) && payload.byteLength !== 2);
     const meta = (isApp && !jfifClean && !adobeClean) || m === 0xfe || unknown || badForm;
     if (!pushSegment(segments, { offset: i, length: 2 + len, kind, label: kind,
@@ -193,8 +199,14 @@ export function parseJpeg(b: Uint8Array): Result<ParsedMedia> {
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: i, length: b.byteLength - i, key: 'TrailingBytes', preview: bytesPreview(b.subarray(i)), remediation: 'Truncate after EOI (either mode)' });
   }
   const tags = finishTags(sink);
-  const findings = [...classifyTags(tags), ...extra];
+  // Segments tile the file except marker fill bytes (0xFF padding the
+  // walker skipped) and any dangling byte too short to hold a marker:
+  // those land in coverage as unaccounted.
+  const coverage = computeCoverage(b, segmentIntervals(segments));
+  const unaccounted = unaccountedFinding(coverage);
+  const findings = [...classifyTags(tags), ...extra,
+    ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'jpeg', dimensions, segments, tags, findings, warnings: capped }
-                       : { format: 'jpeg', segments, tags, findings, warnings: capped });
+  return ok(dimensions ? { format: 'jpeg', dimensions, segments, tags, findings, warnings: capped, coverage }
+                       : { format: 'jpeg', segments, tags, findings, warnings: capped, coverage });
 }

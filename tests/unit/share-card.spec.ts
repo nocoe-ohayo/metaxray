@@ -36,6 +36,7 @@ describe('share card', () => {
       total: 12, succeeded: 12, failed: 0, totalBytesIn: 1000, totalBytesOut: 800,
       findingsBySeverity: { HIGH: 5, MEDIUM: 3, LOW: 1 },
       highRiskFiles: 4, clearedFiles: 4, maxResidualScore: 100,
+      totalUnaccountedNonzeroBytes: 0,
     });
     expect(svg).toContain('BATCH · 12 files');
     expect(svg).toContain('4/4 high-risk files cleared');

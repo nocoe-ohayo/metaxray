@@ -1,7 +1,7 @@
 import type { Result } from '../types.js';
 import { ok } from '../types.js';
 import { parseMedia } from '../audit/index.js';
-import { VP8X_FLAG } from '../audit/formats/webp.js';
+import { VP8X_FLAG, VP8X_RESERVED_FLAG_MASK } from '../audit/formats/webp.js';
 import { planHeicScrub } from '../audit/formats/isobmff.js';
 import { crc32 } from '../audit/formats/png.js';
 import type { Segment } from '../types.js';
@@ -66,6 +66,16 @@ function canonicalJpeg(b: Uint8Array, s: Segment): Uint8Array | null {
   if ((s.kind === 'FFDD' || s.kind === 'FFDC') && payload.byteLength >= 2) {
     return jpegSegment(marker, payload.subarray(0, 2));
   }
+  if (s.kind === 'FFDE' && payload.byteLength >= 6) { // DHP, SOF-shaped
+    const want = 6 + 3 * payload[5]!;
+    if (payload.byteLength >= want) return jpegSegment(marker, payload.subarray(0, want));
+  }
+  if (s.kind === 'FFCC' && payload.byteLength >= 2) { // DAC: whole 2-byte entries
+    return jpegSegment(marker, payload.subarray(0, payload.byteLength - (payload.byteLength % 2)));
+  }
+  if (s.kind === 'FFDF' && payload.byteLength >= 1) { // EXP: exactly 1
+    return jpegSegment(marker, payload.subarray(0, 1));
+  }
   return null;
 }
 // Rebuild a PNG chunk with canonical data + fresh CRC.
@@ -86,6 +96,22 @@ const riffChunk = (type: string, data: Uint8Array): Uint8Array => {
   out.set(data, 8);
   return out;
 };
+
+// A kept WebP chunk, with a nonzero pad byte zeroed and VP8L
+// reserved version bits cleared. Returns the original view when
+// neither applies, so big image chunks are not copied for nothing.
+function cleanWebpChunk(b: Uint8Array, s: Segment): Uint8Array {
+  const len = new DataView(b.buffer, b.byteOffset + s.offset + 4, 4).getUint32(0, true);
+  const padAt = 8 + len;
+  const badPad = len % 2 === 1 && padAt < s.length && b[s.offset + padAt] !== 0;
+  const isVp8l = s.kind === 'VP8L' || s.kind === 'ANMF/VP8L';
+  const badVersion = isVp8l && len >= 5 && (b[s.offset + 12]! & 0xe0) !== 0;
+  if (!badPad && !badVersion) return b.subarray(s.offset, s.offset + s.length);
+  const out = new Uint8Array(b.subarray(s.offset, s.offset + s.length));
+  if (badPad) out[padAt] = 0;
+  if (badVersion) out[12] = out[12]! & 0x1f;
+  return out;
+}
 
 /** Mode A: byte-level structural scrubbing; pixel bitstream untouched. */
 export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessResult> {
@@ -125,11 +151,17 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       if (s.classification === 'trailing') { removed.push(s.kind); continue; }
       keep.push(b.subarray(s.offset, s.offset + s.length));
     }
+    // Marker fill bytes / dangling bytes belong to no segment, so
+    // rebuilding from segments already drops them; say so.
+    if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
     return ok({ bytes: concat(keep), removedSegments: removed, warnings });
   }
   if (p.format === 'png') {
     const dropKinds = opts.keepIcc ? PNG_DROP_KEEP_ICC : PNG_DROP;
     for (const s of p.segments) {
+      // Duplicate singleton: dropped outright, never rebuilt and
+      // never kept via keepIcc — the first copy already stands.
+      if (s.duplicate) { removed.push(s.kind); continue; }
       // Malformed critical chunks are rebuilt canonical (IHDR first 13,
       // PLTE first <=768 multiple-of-3, IEND empty) instead of dropped,
       // so the output stays a structurally valid PNG.
@@ -148,6 +180,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       if (drop) { removed.push(s.kind); continue; }
       keep.push(b.subarray(s.offset, s.offset + s.length));
     }
+    if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
     return ok({ bytes: concat(keep), removedSegments: removed, warnings });
   }
   if (p.format === 'heic') {
@@ -170,6 +203,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
     const s = segs[idx]!;
     if (s.kind === 'RIFF' || s.classification === 'trailing') { if (s.classification === 'trailing') removed.push(s.kind); continue; }
     if (s.kind.startsWith('ANMF/')) continue; // handled with the parent frame
+    if (s.duplicate) { removed.push(s.kind); continue; }
     if (s.kind === 'ANMF') {
       if (s.classification === 'metadata') { removed.push(s.kind); continue; }
       // Rebuild the frame: 16-byte header + kept sub-chunks only.
@@ -178,10 +212,10 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       for (let k = idx + 1; k < segs.length && segs[k]!.kind.startsWith('ANMF/'); k++) {
         const sub = segs[k]!;
         const subKind = sub.kind.slice(5);
-        const dropSub = dropKinds.has(subKind)
+        const dropSub = sub.duplicate || dropKinds.has(subKind)
           || (sub.classification === 'metadata' && !(opts.keepIcc && subKind === 'ICCP'));
         if (dropSub) { removed.push(sub.kind); continue; }
-        subs.push(b.subarray(sub.offset, sub.offset + sub.length));
+        subs.push(cleanWebpChunk(b, sub));
       }
       chunks.push(riffChunk('ANMF', concat([frameHeader, ...subs])));
       continue;
@@ -192,9 +226,11 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
       const data = new Uint8Array(b.subarray(s.offset + 8, s.offset + 8 + Math.min(want, s.length - 8)));
       if (s.kind === 'VP8X' && data.byteLength >= 1) {
         let flags = data[0]!;
-        flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP;
+        flags &= ~VP8X_FLAG.EXIF & ~VP8X_FLAG.XMP & ~VP8X_RESERVED_FLAG_MASK;
         if (dropKinds.has('ICCP')) flags &= ~VP8X_FLAG.ICC;
         data[0] = flags;
+        // Reserved payload bytes 1-3 must be zero.
+        for (let k = 1; k < Math.min(4, data.byteLength); k++) data[k] = 0;
       }
       if (s.classification === 'metadata') removed.push(s.kind);
       chunks.push(riffChunk(s.kind === 'VP8X' ? 'VP8X' : 'ANIM', data));
@@ -204,8 +240,9 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
         || (s.classification === 'metadata' && !(opts.keepIcc && s.kind === 'ICCP'))) {
       removed.push(s.kind); continue;
     }
-    chunks.push(b.subarray(s.offset, s.offset + s.length));
+    chunks.push(cleanWebpChunk(b, s));
   }
+  if (p.coverage.unaccounted_nonzero_bytes > 0) removed.push('UNACCOUNTED');
   const body = concat([WEBP_MAGIC, ...chunks]);
   const header = new Uint8Array(8);
   header.set(RIFF_MAGIC);

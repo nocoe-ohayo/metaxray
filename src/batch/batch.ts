@@ -39,6 +39,8 @@ export interface BatchSummary {
   /** Files whose re-audit shows zero HIGH findings (lossless mode). */
   clearedFiles: number;
   maxResidualScore: number;
+  /** Nonzero bytes no structure explained, summed over audited files. */
+  totalUnaccountedNonzeroBytes: number;
 }
 export interface BatchResult { items: BatchItemResult[]; summary: BatchSummary }
 
@@ -89,6 +91,7 @@ export async function processBatch(inputs: BatchInput[], opts: BatchOptions = {}
     totalBytesOut: 0,
     findingsBySeverity: { HIGH: 0, MEDIUM: 0, LOW: 0 },
     highRiskFiles: 0, clearedFiles: 0, maxResidualScore: 0,
+    totalUnaccountedNonzeroBytes: 0,
   };
   for (const item of items) {
     if (item.ok) summary.succeeded++; else summary.failed++;
@@ -100,6 +103,8 @@ export async function processBatch(inputs: BatchInput[], opts: BatchOptions = {}
     }
     if (item.report) {
       summary.maxResidualScore = Math.max(summary.maxResidualScore, item.report.residual_score);
+      summary.totalUnaccountedNonzeroBytes +=
+        item.report.byte_coverage.unaccounted_nonzero_bytes;
       let high = false;
       for (const f of item.report.findings) {
         summary.findingsBySeverity[f.severity]++;

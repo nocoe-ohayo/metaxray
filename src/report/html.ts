@@ -43,6 +43,14 @@ function segmentBar(r: AuditReport): string {
 <p class="muted">■ image ■ metadata ■ structural ■ trailing (proportional to bytes; nested HEIC boxes overlap)</p>`;
 }
 
+function coverageLine(r: AuditReport): string {
+  const c = r.byte_coverage;
+  return `<p class="muted">Byte coverage: image ${c.image_bytes} · structural ${c.structural_bytes} · `
+    + `metadata ${c.metadata_bytes} · trailing ${c.trailing_bytes} · `
+    + `unaccounted ${c.unaccounted_bytes} (${c.unaccounted_pct.toFixed(2)}%, `
+    + `${c.unaccounted_nonzero_bytes} nonzero in ${c.unaccounted_range_count} range(s))</p>`;
+}
+
 function findingsTable(r: AuditReport): string {
   if (r.findings.length === 0) return '<p class="ok">No findings.</p>';
   const rows = r.findings.slice(0, MAX_HTML_ROWS).map((f) =>
@@ -74,6 +82,7 @@ export function renderHtmlReport(report: AuditReport, opts: HtmlReportOptions = 
 <p>${report.format}${dims} · ${report.byte_size} bytes · ${escHtml(report.timestamp_local)}<br/>
 sha256 <code>${report.sha256_input}</code></p>
 <p>Residual score <span class="score">${report.residual_score}/100</span></p>
+${coverageLine(report)}
 ${segmentBar(report)}
 ${report.warnings.slice(0, 50).map((w) => `<p class="warn">⚠ ${escHtml(w)}</p>`).join('')}
 <h2>Findings (${report.findings.length})</h2>${findingsTable(report)}
@@ -109,12 +118,14 @@ export function renderBatchHtmlReport(batch: BatchResult, title = 'MetaXray batc
 ${s.totalBytesIn} → ${s.totalBytesOut} bytes<br/>
 Findings: ${s.findingsBySeverity.HIGH} HIGH / ${s.findingsBySeverity.MEDIUM} MEDIUM / ${s.findingsBySeverity.LOW} LOW ·
 high-risk files: ${s.highRiskFiles} · cleared: ${s.clearedFiles} ·
-max residual score: ${s.maxResidualScore}/100</p>
+max residual score: ${s.maxResidualScore}/100 ·
+unaccounted nonzero bytes: ${s.totalUnaccountedNonzeroBytes}</p>
 <table><tr><th>File</th><th>Format</th><th>Bytes in</th><th>Bytes out</th><th>Score</th><th>HIGH</th><th>Cleared</th></tr>${rows}</table>`;
   for (const item of batch.items) {
     if (item.report) {
       body += `<h2>${escHtml(item.name)}</h2>
 <p>${item.report.format} · score ${item.report.residual_score}/100 · sha256 <code>${item.report.sha256_input}</code></p>
+${coverageLine(item.report)}
 ${segmentBar(item.report)}${findingsTable(item.report)}`;
       if (item.verify) {
         body += `<p>Post-scrub score ${item.verify.post_scrub_residual_score}/100 ·

@@ -23,7 +23,10 @@ and sanitization workbench. TypeScript strict mode, browser runtime
   (repeats aggregate), IFD depth ≤ 4, visited-offset set,
   bounds-checked reads, structured `Result<T, AuditError>` (no throws, no
   empty catch). Compressed PNG text (`zTXt`) is reported, never inflated
-  during audit.
+  during audit. Mode B refuses declared dimensions over 40 MP before
+  `createImageBitmap` allocates anything, and re-checks the decoded
+  bitmap (headers can understate); 40 MP is ~160 MiB per RGBA buffer
+  with several buffers live at once.
 - **A4 Forensic analyst** — inspects output with exiftool/hex editors.
   Mitigated by closed-loop re-audit with the same engine (I2) and explicit
   residual reporting instead of overclaiming.
@@ -67,9 +70,37 @@ and sanitization workbench. TypeScript strict mode, browser runtime
 | META-THUMB-006 | MEDIUM | embedded thumbnail |
 | META-ICC-007 | LOW | ICC profile |
 | META-TRAIL-008 | HIGH | bytes past logical EOF |
-| META-TEXT-009 | MEDIUM (pHYs: LOW) | free-text / unclassified tags / unknown metadata carriers (COM, text chunks, unknown ancillary/APPn/chunks/boxes/items, padding boxes) |
+| META-TEXT-009 | MEDIUM (pHYs: LOW) | free-text / unclassified tags / unknown metadata carriers (COM, text chunks, unknown ancillary/APPn/chunks/boxes/items, padding boxes, duplicate singleton chunks, nonzero pad/reserved bytes) |
+| META-UNACCOUNTED-010 | HIGH | nonzero bytes no segment/chunk/box/item-or-sample extent explains |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
+
+## Byte coverage
+
+Every audit attributes each byte of the file to image, structural,
+metadata, or trailing, based on the enumerated segments/chunks/boxes
+plus HEIF item extents (`iloc`) and image-sequence sample extents
+(`stco`/`co64` + `stsz`/`stz2` + `stsc`). Bytes no structure explains
+are **unaccounted**: HEIC `mdat`/`idat` gaps between extents, leftover
+bytes inside a RIFF size or after the last PNG chunk, JPEG marker fill
+bytes. Nonzero unaccounted bytes produce META-UNACCOUNTED-010 (HIGH);
+Mode A zeroes them in place (HEIC, where offsets must not shift) or
+drops/truncates them (JPEG/PNG/WebP rebuilds). Zero unaccounted bytes
+are counted in `byte_coverage` (UI, JSON receipt, HTML report) but not
+scored — a scrubbed HEIC gap is still structurally unaccounted, just
+empty. If a sequence's sample layout cannot be mapped exactly
+(fragmented `moof`, inconsistent tables), `mdat` is accounted wholesale
+as image data with a warning and its gaps are *not* zeroed: destroying
+unmapped frames would be worse than the gap channel, and the audit
+says so instead of claiming coverage it does not have.
+
+Accounted is not proven benign. Entropy-coded scan data, DQT/DHT
+table contents, codec configuration records (`hvcC`/`av1C`/`avcC`) and
+sample-entry interiors, ICC profiles kept by opt-in, grid/ispe values,
+and dimensions/aspect are accounted wholesale because their interiors
+are the picture; they remain theoretical encoding channels (see
+out-of-scope list). Coverage proves there are no unexplained gaps
+between known structures, nothing more.
 
 ## Modes
 
@@ -77,15 +108,21 @@ Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
   removal; pixel bitstream untouched. WebP VP8X feature flags are cleared
   and RIFF size recomputed. HEIC cannot drop boxes (iloc holds absolute
   offsets into mdat), so metadata payloads are zeroed in place and trailing
-  bytes truncated; box sizes/offsets are preserved.
+  bytes truncated; box sizes/offsets are preserved. Duplicate singleton
+  chunks (PNG IHDR/PLTE/rendering ancillaries, WebP VP8X/ANIM/image
+  chunks) keep only the first copy; nonzero WebP pad bytes and VP8X
+  reserved bytes/flag bits are zeroed; JPEG DAC/DHP/EXP must tile their
+  fixed forms exactly or are rebuilt canonical.
 - **Batch**: `processBatch()` audits/scrubs/verifies many files with bounded
   concurrency; per-file structured errors, order preserved, summary counts.
 - **HTML report**: `renderHtmlReport()` / `renderBatchHtmlReport()` emit a
   standalone, script-free, CSP-locked HTML receipt; all file-derived text
   is HTML-escaped (metadata previews are attacker-controlled).
-- **Mode B — Re-encode**: `createImageBitmap({imageOrientation:'from-image'})`
-  → fresh canvas → JPEG/PNG/WebP. Reports size delta, latency, PSNR/RMSE;
-  warns below 35 dB.
+- **Mode B — Re-encode**: declared dimensions are checked against the
+  40 MP cap before decoding, then
+  `createImageBitmap({imageOrientation:'from-image'})`
+  → fresh canvas → JPEG/PNG/WebP, with the decoded size re-checked.
+  Reports size delta, latency, PSNR/RMSE; warns below 35 dB.
 
 ## Non-goals / known limits
 
@@ -103,12 +140,19 @@ Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
   thumbnails and non-canonical APP14), unknown HEIC top-level boxes,
   non-image HEIF items (non-XML mime, thumbnails, unknown types),
   `keys`/`ilst`, infe item names, and HEIC `free`/`skip` padding are
-  reported (META-TEXT-009) and removed/zeroed. Rendering data at spec
-  length (tRNS/gAMA/cHRM/sRGB/APNG, canonical JFIF/APP14, HEIC
-  nclx/nclc colr, irot) is retained.
+  reported (META-TEXT-009) and removed/zeroed. So are duplicate
+  singleton chunks, nonzero WebP pad/reserved bytes, malformed JPEG
+  DAC/DHP/EXP segments, count-driven HEIC box tails (stts/stsz/stco/
+  elst/ipma/… past their last entry), and nonzero reserved FullBox
+  flag bytes. Rendering data at spec length (tRNS/gAMA/cHRM/sRGB/APNG,
+  canonical JFIF/APP14, HEIC nclx/nclc colr, irot) is retained; for
+  duplicates the first copy is the one retained, and a second IHDR
+  never rewrites the colour type or dimensions.
 - HEIF items referenced outside the file (`iloc` data_reference_index != 0
   or construction_method != 0) are reported as warnings and never parsed
-  or zeroed — their extents are not file offsets.
+  — their extents are not file offsets. Bytes sitting unreferenced in
+  this file's `mdat` are still unaccounted and zeroed; referenced image
+  extents are never touched by gap zeroing.
 - `integrity_verified` is a structural check (output re-parses, carries
   image data, no missing-EOI/IEND or CRC damage), not a pixel decode.
 - Synthetic fixtures are structurally valid containers for the audit engine;

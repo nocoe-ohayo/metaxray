@@ -15,12 +15,39 @@ export type Format = 'jpeg' | 'png' | 'webp' | 'heic';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
-  | 'META-XMP-005' | 'META-THUMB-006' | 'META-ICC-007' | 'META-TRAIL-008' | 'META-TEXT-009';
+  | 'META-XMP-005' | 'META-THUMB-006' | 'META-ICC-007' | 'META-TRAIL-008' | 'META-TEXT-009'
+  | 'META-UNACCOUNTED-010';
 
 export interface Segment {
   offset: number; length: number; kind: string; label: string;
   classification: 'image' | 'metadata' | 'structural' | 'trailing';
   preview?: string;
+  /** Repeat of a singleton chunk (2nd IHDR/VP8X/...): reported, and
+   *  scrub drops it even where the first occurrence is kept/rebuilt. */
+  duplicate?: boolean;
+}
+export interface ByteRange { offset: number; length: number }
+/**
+ * Byte-coverage accounting: every byte of the file is attributed to
+ * image / structural / metadata / trailing, or it is unaccounted.
+ * Unaccounted bytes are the ones no segment/chunk/box/item extent
+ * explains (mdat gaps, RIFF leftovers, marker fill, ...). Zero
+ * unaccounted bytes are counted but not scored — that is the state
+ * Mode A leaves behind after zeroing a gap it cannot truncate.
+ */
+export interface ByteCoverage {
+  total_bytes: number;
+  image_bytes: number;
+  structural_bytes: number;
+  metadata_bytes: number;
+  trailing_bytes: number;
+  unaccounted_bytes: number;
+  unaccounted_nonzero_bytes: number;
+  /** unaccounted_bytes as a percentage of the file, 0-100. */
+  unaccounted_pct: number;
+  /** First ranges only (capped); unaccounted_range_count is exact. */
+  unaccounted_ranges: ByteRange[];
+  unaccounted_range_count: number;
 }
 export interface Tag { key: string; value: string; offset: number; length: number }
 export interface Finding {
@@ -31,6 +58,7 @@ export interface ParsedMedia {
   format: Format;
   dimensions?: { width: number; height: number };
   segments: Segment[]; tags: Tag[]; findings: Finding[]; warnings: string[];
+  coverage: ByteCoverage;
 }
 export interface AuditReport {
   schema_version: '1.0.0';
@@ -40,6 +68,7 @@ export interface AuditReport {
   format: Format;
   dimensions?: { width: number; height: number };
   structural_segments: Segment[];
+  byte_coverage: ByteCoverage;
   tags: Tag[];
   findings: Finding[];
   warnings: string[];

@@ -16,7 +16,7 @@ carries, strips it, and proves it's gone — without uploading a single byte.**
 No install, no file needed: the demo link loads a synthetic photo with
 fake GPS/serial/XMP and runs the full audit → scrub → re-audit loop.
 Or grab the **single-file build** (`npm run single` → `dist/metaxray.html`,
-~71 KiB uncompressed, ~25 KiB gzipped) and double-click it — works offline. (Its CSP is slightly weaker
+~83 KiB uncompressed, ~29 KiB gzipped) and double-click it — works offline. (Its CSP is slightly weaker
 than the hosted build: inlining the script requires
 `script-src 'unsafe-inline'`; `connect-src 'none'` is unchanged, so the
 zero-upload guarantee is the same.)
@@ -60,8 +60,15 @@ scrubs it, then re-audits the output with the same engine so the claim
 
 - **Mode A — Lossless scrub**: drops metadata segments/chunks at the byte
   level; pixels untouched. Warns if EXIF orientation would be lost.
+  Every byte is accounted for (image / structural / metadata / trailing /
+  unaccounted): nonzero bytes no structure explains — gaps inside HEIC
+  `mdat`, RIFF/PNG leftovers, JPEG marker fill — are reported
+  (`META-UNACCOUNTED-010`) and zeroed or truncated by the scrub.
 - **Mode B — Re-encode**: decodes (orientation baked in), redraws on a
   fresh canvas, re-encodes; reports size delta, latency, PSNR/RMSE.
+  Declared dimensions over 40 MP are refused *before* decoding (each
+  live RGBA buffer is 4 bytes/pixel and several are alive at once);
+  the decoded bitmap is re-checked in case the header understated it.
 - **HEIC/HEIF**: ISO-BMFF box walker — Exif/XMP items located via
   meta/iinf+iloc, udta ©xyz GPS, mvhd timestamps, colr ICC, trailing bytes.
   Lossless scrub zeroes metadata payloads in place (iloc offsets preserved).
@@ -86,13 +93,28 @@ scrubs it, then re-audits the output with the same engine so the claim
 | `META-THUMB-006` | MEDIUM | embedded thumbnails (EXIF, JFIF/JFXX, MPF index, HEIF thmb items) |
 | `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; "Keep ICC" checkbox to retain) |
 | `META-TRAIL-008` | HIGH | bytes appended after EOI / IEND / RIFF / last box |
-| `META-TEXT-009` | MEDIUM | comments, free text (any unclassified text key), unknown ancillary/APPn/chunks/boxes/items, padding boxes, pHYs (LOW) |
+| `META-TEXT-009` | MEDIUM | comments, free text (any unclassified text key), unknown ancillary/APPn/chunks/boxes/items, padding boxes, duplicate singleton chunks (2nd IHDR/PLTE/gAMA/VP8X/ANIM…), nonzero WebP pad/reserved bytes, pHYs (LOW) |
+| `META-UNACCOUNTED-010` | HIGH | nonzero bytes no segment/chunk/box/item extent explains (HEIC `mdat` gaps, container leftovers, marker fill) |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`. Unknown metadata
 carriers are guilty until proven innocent: if MetaXray cannot prove a
 segment/chunk/box is rendering data, it reports and removes it.
 
 
+> **Byte coverage, honestly:** the audit attributes every byte to
+> image / structural / metadata / trailing / unaccounted, and the
+> report (UI, JSON, HTML) shows the counts. "Accounted" is not
+> "proven benign": entropy-coded scan data, quantization/Huffman
+> table contents, codec config records (hvcC/av1C…), sample-entry
+> interiors, and dimensions themselves are accounted wholesale
+> because their interiors *are* the picture — they remain theoretical
+> encoding channels, which is what Mode B re-encode is for. Coverage
+> closes the gaps *between* known structures. Zero-filled gaps are
+> counted as unaccounted but not scored (that is the state a scrub
+> leaves behind). HEIC image sequences whose sample layout cannot be
+> mapped exactly (e.g. fragmented `moof`) get `mdat` accounted
+> wholesale with a warning, rather than zeroing unmapped frames.
+>
 > **Honest limit:** re-audit uses the same engine that scrubbed, so a
 > carrier the parser cannot recognize would be missed twice — a 0 score
 > means "nothing this engine knows remains", not a proof of absolute
@@ -123,7 +145,7 @@ npm test           # unit tests (vitest)
 npm run typecheck  # tsc strict
 npm run check      # typecheck + unit + production build
 npm run bench      # synthetic-corpus benchmark
-npm run single     # one self-contained dist/metaxray.html (~71 KiB uncompressed)
+npm run single     # one self-contained dist/metaxray.html (~83 KiB uncompressed)
 npm run demo       # build + open the ?demo=1 auto-run sample
 npx playwright install --only-shell chromium   # one-time, for e2e
 npm run test:e2e   # zero-exfiltration e2e against the production build

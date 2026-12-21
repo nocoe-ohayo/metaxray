@@ -144,11 +144,21 @@ describe('review fixes: heic', () => {
     const udta = box('udta', concat([box('©day', enc('2026-01-01')), enc('PAD')]));
     const mdat = box('mdat', enc('IMAGE-DATA-AFTER-UDTA'));
     const b = concat([ftyp, udta, mdat]);
+    const p = parseMedia(b);
+    expect(p.ok).toBe(true);
+    // No item or sample table references this mdat payload, so byte
+    // coverage calls it unaccounted rather than image data.
+    if (p.ok) {
+      expect(p.value.findings.map((f) => f.ruleId)).toContain('META-UNACCOUNTED-010');
+      expect(p.value.coverage.unaccounted_nonzero_bytes)
+        .toBe('IMAGE-DATA-AFTER-UDTA'.length);
+    }
     const s = sanitizeLossless(b);
     expect(s.ok).toBe(true);
     if (!s.ok) return;
+    // Zeroed in place, never truncated: offsets after it must not move.
     expect(s.value.bytes.byteLength).toBe(b.byteLength);
-    expect(latin1(s.value.bytes)).toContain('IMAGE-DATA-AFTER-UDTA');
+    expect(latin1(s.value.bytes)).not.toContain('IMAGE-DATA-AFTER-UDTA');
     expect(latin1(s.value.bytes)).not.toContain('2026-01-01');
   });
 
@@ -164,7 +174,7 @@ describe('review fixes: heic', () => {
     if (s.ok) expect(latin1(s.value.bytes)).not.toContain('LEFTOVER-SECRET');
   });
 
-  it('iloc item with data_reference_index != 0 is never parsed or zeroed', () => {
+  it('iloc item with data_reference_index != 0 is never parsed; gap bytes still zeroed', () => {
     const b = new Uint8Array(syntheticHeic());
     const ilocAt = latin1(b).indexOf('iloc');
     const itemsStart = ilocAt + 4 + 4 + 2 + 2; // payload + fullbox + sizes + count
@@ -176,8 +186,12 @@ describe('review fixes: heic', () => {
     const s = sanitizeLossless(b);
     expect(s.ok).toBe(true);
     if (!s.ok) return;
-    // Extents point outside this file: bytes at those offsets are untouched.
-    expect(latin1(s.value.bytes)).toContain('FakeCam');
+    // The external item itself is not scrubbed (its extents are not
+    // file offsets), but the EXIF bytes sitting unreferenced in this
+    // file's mdat are unaccounted and get zeroed like any other gap.
+    // Referenced image bytes are untouched.
+    expect(latin1(s.value.bytes)).not.toContain('FakeCam');
+    expect(latin1(s.value.bytes)).toContain('FAKE-HEVC-IMAGE-BYTES');
     expect(s.value.warnings.join(' ')).toMatch(/not scrubbed/);
   });
 });

@@ -2,6 +2,9 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, newTagSink, addTag, addTags, finishTags, capWarnings } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import {
+  computeCoverage, unaccountedFinding, type CoverageInterval,
+} from '../coverage.js';
 
 // ISO-BMFF / HEIF (HEIC) box walker.
 // Boxes: [size:u32][type:4cc][payload]; size==1 => 64-bit largesize follows,
@@ -381,7 +384,7 @@ const UDTA_TAGS: Record<string, string> = {
   '©xyz': 'GPSPosition', '©day': 'CreateDate', '©too': 'Software',
   '©nam': 'Artist', '©cmt': 'Comment', '©cpy': 'Copyright',
 };
-const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml']);
+const META_BOXES = new Set(['udta', 'uuid', 'Exif', 'colr', 'keys', 'ilst', 'infe', 'iloc', 'iinf', 'free', 'skip', 'idat', 'xml ', 'bxml', 'emsg']);
 // Boxes with a known structural/rendering role, at any depth. Anything
 // else — top-level or nested in meta/moov/ipco — is an unknown carrier:
 // reported and zeroed, like free/skip. ('junk'/'wide'/'pnot' padding
@@ -482,8 +485,86 @@ function fixedBoxTail(b: Uint8Array, n: BoxNode): { offset: number; length: numb
       const refs = u16be(p, header);
       return tailFrom(header + 2 + refs * 12);
     }
+    // Count-driven sample-table boxes: fullbox + entry_count + fixed
+    // entries. Bytes past the last entry are a tail, not table data.
+    case 'stts': case 'ctts': case 'stsh': return countTail(p, base, 8);
+    case 'stsc': return countTail(p, base, 12);
+    case 'stss': case 'stco': return countTail(p, base, 4);
+    case 'co64': return countTail(p, base, 8);
+    case 'elst': return countTail(p, base, p[0] === 1 ? 20 : 12);
+    case 'stsz': {
+      if (p.byteLength < 12) return null;
+      const sampleSize = u32be(p, 4); const count = u32be(p, 8);
+      return tailFrom(12 + (sampleSize === 0 ? count * 4 : 0));
+    }
+    case 'stz2': {
+      if (p.byteLength < 12) return null;
+      const fieldSize = p[7]!; const count = u32be(p, 8);
+      const per = fieldSize === 4 ? 0.5 : fieldSize === 8 ? 1 : fieldSize === 16 ? 2 : 0;
+      return per === 0 ? null : tailFrom(12 + Math.ceil(count * per));
+    }
+    case 'ipma': {
+      // entry_count, then per item: ID (u16 v0 / u32 v1+),
+      // association_count u8, then 1- or 2-byte property indexes
+      // (flags bit 0 picks the width).
+      if (p.byteLength < 8) return null;
+      const wide = (p[3]! & 1) !== 0;
+      let o = 8;
+      const entries = u32be(p, 4);
+      for (let e = 0; e < entries; e++) {
+        o += p[0] === 0 ? 2 : 4;
+        if (o >= p.byteLength) return null;
+        const assoc = p[o]!; o += 1 + assoc * (wide ? 2 : 1);
+        if (o > p.byteLength) return null;
+      }
+      return tailFrom(o);
+    }
+    case 'dref': case 'stsd': {
+      // fullbox + entry_count, then child boxes. The children are
+      // accounted wholesale (sample-entry interiors are codec config),
+      // but bytes that do not tile as boxes are a tail.
+      if (p.byteLength < 8) return null;
+      let o = 8;
+      while (o + 8 <= p.byteLength) {
+        const size = u32be(p, o);
+        if (size < 8 || o + size > p.byteLength) break;
+        o += size;
+      }
+      return tailFrom(o);
+    }
+    case 'vmhd': return tailFrom(12);
+    case 'smhd': return tailFrom(8);
+    case 'hmhd': return tailFrom(16);
+    case 'nmhd': return tailFrom(4);
+    case 'mfhd': return tailFrom(8);
+    case 'trex': return tailFrom(20);
+    case 'mehd': return tailFrom(p[0] === 1 ? 12 : 8);
+    case 'lsel': return tailFrom(2);
+    case 'pixi': return p.byteLength >= 5 ? tailFrom(5 + p[4]!) : null;
     default: return null;
   }
+}
+function countTail(p: Uint8Array, base: number, entrySize: number):
+    { offset: number; length: number } | null {
+  if (p.byteLength < 8) return null;
+  const want = 8 + u32be(p, 4) * entrySize;
+  return p.byteLength > want
+    ? { offset: base + want, length: p.byteLength - want } : null;
+}
+
+// FullBoxes whose 3 flag bytes are reserved and must be zero. (tkhd
+// flags are meaningful, ipma bit 0 picks an index width, tfhd/trun
+// flags drive their layout — those are not in this list.)
+const ZERO_FLAGS_BOXES = new Set([
+  'meta', 'iinf', 'infe', 'iloc', 'pitm', 'ispe', 'iref', 'hdlr',
+  'mvhd', 'mdhd', 'vmhd', 'smhd', 'hmhd', 'nmhd', 'mfhd', 'trex',
+  'mehd', 'elst', 'stts', 'ctts', 'stsc', 'stsz', 'stz2', 'stco',
+  'co64', 'stss', 'stsh', 'dref', 'stsd',
+]);
+function nonzeroReservedFlags(b: Uint8Array, n: BoxNode): boolean {
+  if (!ZERO_FLAGS_BOXES.has(n.type)) return false;
+  const p = boxPayload(b, n);
+  return p.byteLength >= 4 && (p[1] !== 0 || p[2] !== 0 || p[3] !== 0);
 }
 
 function macTimeTag(b: Uint8Array, n: BoxNode, sink: ReturnType<typeof newTagSink>): void {
@@ -549,6 +630,171 @@ function mdatSizeZeroTrailing(b: Uint8Array, roots: BoxNode[], items: HeifItem[]
   return null;
 }
 
+// ---- sample-table extents (image sequences) --------------------------------
+// Still HEIF references image bytes via iloc items; sequences (msf1 /
+// avis) reference them via moov/trak sample tables instead. Those
+// chunk ranges are image data too — without accounting for them, the
+// mdat-gap scrub would zero real frames. When the tables cannot be
+// mapped exactly (fragmented moof layout, inconsistent counts), mdat
+// is accounted wholesale and the audit says the gaps are unproven,
+// rather than destroying data it cannot map.
+interface SampleMap { extents: ItemExtent[]; unmapped: boolean }
+const MAX_SAMPLE_CHUNKS = 262_144;
+const MAX_SAMPLES = 1_048_576;
+
+function collectSampleExtents(b: Uint8Array, roots: BoxNode[]): SampleMap {
+  const extents: ItemExtent[] = [];
+  for (const n of flatten(roots)) {
+    if (n.type === 'moof') return { extents: [], unmapped: true };
+  }
+  for (const trak of flatten(roots)) {
+    if (trak.type !== 'trak') continue;
+    let chunkOffsets: number[] | null = null;
+    let sampleSizes: number[] | null = null;
+    let uniformSize = 0;
+    let sampleCount = -1;
+    let stsc: Array<[number, number]> | null = null;
+    for (const n of flatten(trak.children)) {
+      const p = boxPayload(b, n);
+      if (n.type === 'stco' || n.type === 'co64') {
+        if (p.byteLength < 8) return { extents: [], unmapped: true };
+        const count = u32be(p, 4);
+        const entry = n.type === 'stco' ? 4 : 8;
+        if (count > MAX_SAMPLE_CHUNKS || 8 + count * entry > p.byteLength) {
+          return { extents: [], unmapped: true };
+        }
+        chunkOffsets = [];
+        for (let k = 0; k < count; k++) {
+          if (entry === 4) chunkOffsets.push(u32be(p, 8 + k * 4));
+          else {
+            const hi = u32be(p, 8 + k * 8);
+            if (hi > 0x1fffff) return { extents: [], unmapped: true };
+            chunkOffsets.push(hi * 2 ** 32 + u32be(p, 12 + k * 8));
+          }
+        }
+      } else if (n.type === 'stsz') {
+        if (p.byteLength < 12) return { extents: [], unmapped: true };
+        uniformSize = u32be(p, 4); sampleCount = u32be(p, 8);
+        if (sampleCount > MAX_SAMPLES) return { extents: [], unmapped: true };
+        if (uniformSize === 0) {
+          if (12 + sampleCount * 4 > p.byteLength) return { extents: [], unmapped: true };
+          sampleSizes = [];
+          for (let k = 0; k < sampleCount; k++) sampleSizes.push(u32be(p, 12 + k * 4));
+        }
+      } else if (n.type === 'stz2') {
+        if (p.byteLength < 12) return { extents: [], unmapped: true };
+        const fieldSize = p[7]!; sampleCount = u32be(p, 8);
+        if (sampleCount > MAX_SAMPLES) return { extents: [], unmapped: true };
+        sampleSizes = [];
+        if (fieldSize === 4) {
+          if (12 + Math.ceil(sampleCount / 2) > p.byteLength) return { extents: [], unmapped: true };
+          for (let k = 0; k < sampleCount; k++) {
+            const byte = p[12 + (k >> 1)]!;
+            sampleSizes.push(k % 2 === 0 ? byte >> 4 : byte & 0x0f);
+          }
+        } else if (fieldSize === 8 || fieldSize === 16) {
+          const entry = fieldSize / 8;
+          if (12 + sampleCount * entry > p.byteLength) return { extents: [], unmapped: true };
+          for (let k = 0; k < sampleCount; k++) {
+            sampleSizes.push(entry === 1 ? p[12 + k]! : u16be(p, 12 + k * 2));
+          }
+        } else return { extents: [], unmapped: true };
+      } else if (n.type === 'stsc') {
+        if (p.byteLength < 8) return { extents: [], unmapped: true };
+        const count = u32be(p, 4);
+        if (count > MAX_SAMPLE_CHUNKS || 8 + count * 12 > p.byteLength) {
+          return { extents: [], unmapped: true };
+        }
+        stsc = [];
+        for (let k = 0; k < count; k++) {
+          stsc.push([u32be(p, 8 + k * 12), u32be(p, 12 + k * 12)]);
+        }
+      }
+    }
+    if (!chunkOffsets) continue;
+    if (sampleCount < 0 || !stsc || stsc.length === 0) {
+      return { extents: [], unmapped: true };
+    }
+    // Walk chunks in order, consuming samples per the stsc runs.
+    let sampleIdx = 0;
+    let run = 0;
+    for (let chunk = 1; chunk <= chunkOffsets.length; chunk++) {
+      while (run + 1 < stsc.length && stsc[run + 1]![0] <= chunk) run++;
+      if (stsc[run]![0] > chunk) return { extents: [], unmapped: true };
+      const perChunk = stsc[run]![1];
+      let chunkBytes = 0;
+      for (let s = 0; s < perChunk; s++) {
+        if (sampleIdx >= sampleCount) return { extents: [], unmapped: true };
+        chunkBytes += sampleSizes ? sampleSizes[sampleIdx]! : uniformSize;
+        sampleIdx++;
+      }
+      if (chunkBytes > 0) {
+        extents.push({ offset: chunkOffsets[chunk - 1]!, length: chunkBytes });
+      }
+    }
+    if (sampleIdx !== sampleCount) return { extents: [], unmapped: true };
+  }
+  return { extents, unmapped: false };
+}
+
+// ---- byte coverage ----------------------------------------------------------
+
+function heicCoverageIntervals(
+  b: Uint8Array, roots: BoxNode[], items: HeifItem[], samples: SampleMap,
+): CoverageInterval[] {
+  const intervals: CoverageInterval[] = [];
+  const visit = (n: BoxNode, depth: number, inZeroed = false): void => {
+    const priority = depth + 1;
+    if (n.type === 'TRAILING') {
+      intervals.push({ offset: n.offset, length: n.size, classification: 'trailing', priority });
+      return;
+    }
+    intervals.push({ offset: n.offset, length: n.headerSize, classification: 'structural', priority });
+    const payloadAt = n.offset + n.headerSize;
+    const payloadLen = n.size - n.headerSize;
+    if (n.type === 'mdat' || n.type === 'idat') {
+      // Payload is accounted only where an item/sample extent points
+      // into it; the gaps are exactly what coverage exists to catch.
+      // (Unmappable sample layout: account mdat wholesale, warned.)
+      if (n.type === 'mdat' && samples.unmapped) {
+        intervals.push({ offset: payloadAt, length: payloadLen, classification: 'image', priority });
+      }
+    } else if (n.depthLimited || isUnknownBox(n) || inZeroed || UDTA_TAGS[n.type]) {
+      intervals.push({ offset: payloadAt, length: payloadLen, classification: 'metadata', priority });
+    } else if (n.type === 'colr') {
+      const t = payloadLen >= 4 ? fourcc(b, payloadAt) : '';
+      intervals.push({ offset: payloadAt, length: payloadLen,
+        classification: t === 'nclx' || t === 'nclc' ? 'structural' : 'metadata', priority });
+    } else if (META_BOXES.has(n.type)) {
+      intervals.push({ offset: payloadAt, length: payloadLen, classification: 'metadata', priority });
+    } else {
+      // Containers land here too: children outrank this claim, so the
+      // version/flags and entry-count bytes stay structural.
+      intervals.push({ offset: payloadAt, length: payloadLen, classification: 'structural', priority });
+    }
+    const tail = fixedBoxTail(b, n);
+    if (tail) {
+      intervals.push({ offset: tail.offset, length: tail.length, classification: 'metadata', priority: priority + 4 });
+    }
+    const childZeroed = inZeroed || ZEROED_ANCESTORS.has(n.type);
+    for (const child of n.children) visit(child, depth + 1, childZeroed);
+  };
+  for (const root of roots) visit(root, 0);
+  for (const item of items) {
+    const cls = itemCategory(item) === 'image' ? 'image' : 'metadata';
+    for (const e of item.extents) {
+      intervals.push({ offset: e.offset, length: e.length, classification: cls, priority: 20 });
+    }
+    for (const excess of gridExcess(b, item)) {
+      intervals.push({ offset: excess.offset, length: excess.length, classification: 'metadata', priority: 21 });
+    }
+  }
+  for (const e of samples.extents) {
+    intervals.push({ offset: e.offset, length: e.length, classification: 'image', priority: 20 });
+  }
+  return intervals;
+}
+
 export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
   const brand = isobmffBrand(b);
   if (!brand) return err('MALFORMED', 'ISO-BMFF: missing ftyp box');
@@ -581,6 +827,11 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         value: `oversized ${n.type} tail: ${bytesPreview(b.subarray(tail.offset, tail.offset + tail.length), 80)}`,
         offset: tail.offset, length: tail.length });
     }
+    if (nonzeroReservedFlags(b, n) && !hasZeroedAncestor(n)) {
+      addTag(sink, { key: 'ReservedBytesBox',
+        value: `${n.type} reserved flag bytes ${bytesPreview(payload.subarray(1, 4))}`,
+        offset: n.offset + n.headerSize + 1, length: 3 });
+    }
     if (n.type === 'TRAILING') {
       if (!allZero(b.subarray(n.offset, n.offset + n.size))) {
         extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: n.offset, length: n.size,
@@ -596,13 +847,26 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
       for (let o = 0; o + 4 <= Math.min(payload.byteLength, 64); o += 4) brands.push(fourcc(payload, o));
       addTag(sink, { key: 'Brand', value: brands.join(','), offset: n.offset, length: n.size });
     } else if (n.type === 'ispe') {
-      if (payload.byteLength >= 12) dimensions = { width: u32be(payload, 4), height: u32be(payload, 8) };
+      if (payload.byteLength >= 12) {
+        // Several ispe boxes can exist (thumbnail, tiles, primary).
+        // Keep the largest area: Mode B checks declared size before
+        // decoding, and a small thumbnail ispe must not understate it.
+        const w = u32be(payload, 4); const h = u32be(payload, 8);
+        if (!dimensions || w * h > dimensions.width * dimensions.height) {
+          dimensions = { width: w, height: h };
+        }
+      }
     } else if (n.type === 'colr') {
       const colourType = payload.byteLength >= 4 ? fourcc(payload, 0) : '';
       if (colourType === 'prof' || colourType === 'rICC') {
         addTag(sink, { key: 'ICCProfile', value: `${colourType} ${payload.byteLength - 4} bytes`, offset: n.offset, length: n.size });
       } else if (colourType !== 'nclx' && colourType !== 'nclc' && !allZero(payload)) {
         addTag(sink, { key: `UnknownBoxcolr-${colourType}`, value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
+      }
+    } else if (n.type === 'emsg') {
+      // Event message boxes carry free text (scheme/value strings).
+      if (!allZero(payload)) {
+        addTag(sink, { key: 'UnknownBoxemsg', value: bytesPreview(payload, 120), offset: n.offset, length: n.size });
       }
     } else if (n.type === 'keys' || n.type === 'ilst') {
       if (!allZero(payload)) {
@@ -735,12 +999,19 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     }
   }
 
+  const samples = collectSampleExtents(b, roots);
+  if (samples.unmapped) {
+    warnings.push('ISO-BMFF: sample layout not mappable (fragmented or inconsistent tables); mdat accounted wholesale, gaps unproven');
+  }
+  const coverage = computeCoverage(b, heicCoverageIntervals(b, roots, items, samples));
+  const unaccounted = unaccountedFinding(coverage);
   const tags = finishTags(sink);
-  const findings = [...classifyTags(tags), ...extra];
+  const findings = [...classifyTags(tags), ...extra,
+    ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
   return ok(dimensions
-    ? { format: 'heic', dimensions, segments, tags, findings, warnings: capped }
-    : { format: 'heic', segments, tags, findings, warnings: capped });
+    ? { format: 'heic', dimensions, segments, tags, findings, warnings: capped, coverage }
+    : { format: 'heic', segments, tags, findings, warnings: capped, coverage });
 }
 
 // ---- lossless scrub plan ---------------------------------------------------
@@ -791,6 +1062,19 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
     }
   }
   for (const r of idatLeftover(b, roots, items)) zero(r.offset, r.length, 'idat-leftover');
+  // Byte coverage: gaps inside mdat/idat that no item or sample
+  // extent references are zeroed in place (offsets must not shift).
+  // Full range list here, not the report's capped one.
+  const samples = collectSampleExtents(b, roots);
+  if (samples.unmapped) {
+    warnings.push('ISO-BMFF: sample layout not mappable; mdat gaps left untouched rather than zeroing unmapped frame data');
+  }
+  const coverage = computeCoverage(
+    b, heicCoverageIntervals(b, roots, items, samples), Number.POSITIVE_INFINITY);
+  for (const r of coverage.unaccounted_ranges) {
+    zeroRanges.push({ offset: r.offset, length: r.length, label: 'unaccounted' });
+  }
+  if (coverage.unaccounted_nonzero_bytes > 0) removed.push('unaccounted');
   const mdatTrailing = mdatSizeZeroTrailing(b, roots, items);
   if (mdatTrailing && mdatTrailing.offset < truncateTo) {
     truncateTo = mdatTrailing.offset; removed.push('TRAILING');
@@ -798,12 +1082,15 @@ export function planHeicScrub(b: Uint8Array, keepIcc: boolean): Result<HeicScrub
   for (const n of flatten(roots)) {
     const tail = fixedBoxTail(b, n);
     if (tail && !hasZeroedAncestor(n)) zero(tail.offset, tail.length, `${n.type}-tail`);
+    if (nonzeroReservedFlags(b, n)) {
+      zero(n.offset + n.headerSize + 1, 3, `${n.type}-reserved-flags`);
+    }
     if (n.type === 'TRAILING' && n.path === 'TRAILING' && n.offset < truncateTo) {
       truncateTo = n.offset; removed.push('TRAILING');
     } else if (n.type === 'TRAILING') {
       zero(n.offset, n.size, 'nested-trailing');
     } else if (n.type === 'udta' || n.type === 'uuid' || n.type === 'ilst' || n.type === 'keys'
-        || n.type === 'free' || n.type === 'skip' || UDTA_TAGS[n.type]
+        || n.type === 'free' || n.type === 'skip' || n.type === 'emsg' || UDTA_TAGS[n.type]
         || isUnknownBox(n) || n.depthLimited) {
       zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);
     } else if (n.type === 'iloc') {

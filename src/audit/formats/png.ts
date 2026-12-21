@@ -2,6 +2,7 @@ import type { ParsedMedia, Result, Segment, Finding } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, LATIN1, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
 
 // Slicing-by-8 CRC32: IDAT is most of a real PNG and every chunk is
 // CRC-checked on audit (and again on scrub), so this loop is the hot path.
@@ -63,6 +64,14 @@ const SAFE_LENGTHS: Record<string, (len: number) => boolean> = {
   fcTL: (n) => n === 26,
 };
 const KNOWN_CRITICAL = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
+// Chunks the spec allows at most once. A second copy is a carrier
+// hiding behind a trusted name (and a second IHDR must not rewrite
+// the colour type the tRNS length check relies on). fcTL/fdAT/IDAT
+// and the text chunks repeat legitimately, so they are not here.
+const SINGLETON = new Set([
+  'IHDR', 'PLTE', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD',
+  'hIST', 'acTL', 'iCCP', 'eXIf', 'tIME', 'pHYs',
+]);
 const isAncillary = (type: string): boolean => type.charCodeAt(0) >= 0x61 && type.charCodeAt(0) <= 0x7a;
 
 export function parsePng(b: Uint8Array): Result<ParsedMedia> {
@@ -71,6 +80,7 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
   let colourType = -1;
   let dimensions: ParsedMedia['dimensions'];
+  const seenSingleton = new Set<string>();
   let i = 8; let sawIend = false;
   const u32 = (o: number): number => ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
   while (i + 8 <= b.byteLength) {
@@ -106,13 +116,21 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     // refuse the file, and we cannot prove it is rendering data.
     const unknownCritical = !isAncillary(type) && !KNOWN_CRITICAL.has(type);
     if (unknownCritical) warnings.push(`PNG: unknown critical chunk ${type}; treated as metadata carrier`);
+    const duplicate = SINGLETON.has(type) && seenSingleton.has(type);
+    if (SINGLETON.has(type)) seenSingleton.add(type);
+    if (duplicate) warnings.push(`PNG: duplicate ${type} chunk at ${i}; only the first is kept`);
     if (!pushSegment(segments, { offset: i, length: 12 + len, kind: type, label: type,
-      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength ? 'metadata' : 'image', preview: bytesPreview(data) })) {
+      classification: META.has(type) || unknownAncillary || unknownCritical || badCriticalLength || duplicate ? 'metadata' : 'image',
+      preview: bytesPreview(data), ...(duplicate ? { duplicate: true } : {}) })) {
       return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
     }
-    if (type === 'IHDR' && len >= 8) dimensions = { width: u32(i + 8), height: u32(i + 12) };
-    if (type === 'IHDR' && len >= 10) colourType = data[9]!;
-    if (unknownCritical || badCriticalLength) {
+    // Only the first IHDR describes the image. Letting a second one
+    // overwrite colourType would change how a later tRNS is judged.
+    if (type === 'IHDR' && !duplicate && len >= 8) dimensions = { width: u32(i + 8), height: u32(i + 12) };
+    if (type === 'IHDR' && !duplicate && len >= 10) colourType = data[9]!;
+    if (duplicate && !META.has(type)) {
+      addTag(sink, { key: `DuplicateChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
+    } else if (unknownCritical || badCriticalLength) {
       addTag(sink, { key: `UnknownChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
     } else if (unknownAncillary) {
       addTag(sink, { key: `AncillaryChunk${type}`, value: bytesPreview(data, 120), offset: i, length: 12 + len });
@@ -154,6 +172,9 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     if (type === 'IEND') { sawIend = true; break; }
   }
   if (!sawIend) warnings.push('PNG: no IEND chunk');
+  if (!sawIend && i < b.byteLength) {
+    warnings.push(`PNG: ${b.byteLength - i} leftover byte(s) after last chunk`);
+  }
   if (sawIend && i < b.byteLength) {
     if (!pushSegment(segments, { offset: i, length: b.byteLength - i, kind: 'TRAILING', label: 'Bytes after IEND', classification: 'trailing', preview: bytesPreview(b.subarray(i)) })) {
       return err('MALFORMED', `PNG: more than ${MAX_SEGMENTS} chunks`, i);
@@ -161,8 +182,11 @@ export function parsePng(b: Uint8Array): Result<ParsedMedia> {
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: i, length: b.byteLength - i, key: 'TrailingBytes', preview: bytesPreview(b.subarray(i)), remediation: 'Truncate after IEND (either mode)' });
   }
   const tags = finishTags(sink);
-  const findings = [...classifyTags(tags), ...extra];
+  const coverage = computeCoverage(b, segmentIntervals(segments));
+  const unaccounted = unaccountedFinding(coverage);
+  const findings = [...classifyTags(tags), ...extra,
+    ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'png', dimensions, segments, tags, findings, warnings: capped }
-                       : { format: 'png', segments, tags, findings, warnings: capped });
+  return ok(dimensions ? { format: 'png', dimensions, segments, tags, findings, warnings: capped, coverage }
+                       : { format: 'png', segments, tags, findings, warnings: capped, coverage });
 }

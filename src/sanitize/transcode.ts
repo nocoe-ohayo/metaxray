@@ -21,8 +21,19 @@ export interface TranscodeResult {
   sizeDeltaBytes: number; sizeDeltaPct: number; psnrDb: number; rmse: number; warnings: string[];
 }
 
-/** Decoded-pixel ceiling: a 50 MiB file can still expand to gigapixels. */
-export const MAX_PIXELS = 100_000_000;
+/**
+ * Decoded-pixel ceiling. Every live RGBA buffer costs 4 bytes/pixel,
+ * and Mode B holds several at once (source bitmap, canvas, the
+ * before-pixels for PSNR, then the output bitmap/canvas/pixels):
+ * at 40 MP that is ~160 MiB per buffer and roughly a gigabyte peak,
+ * already past what phone browsers will allocate. A 50 MiB file can
+ * still declare gigapixels, so the cap is on pixels, not file size.
+ */
+export const MAX_PIXELS = 40_000_000;
+
+export function exceedsPixelCap(width: number, height: number): boolean {
+  return width * height > MAX_PIXELS;
+}
 
 /**
  * Mode B: decode (EXIF orientation baked in) -> fresh canvas -> re-encode.
@@ -32,9 +43,6 @@ export const MAX_PIXELS = 100_000_000;
 export async function sanitizeTranscode(
   input: Uint8Array, mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg', quality = 0.92,
 ): Promise<Result<TranscodeResult>> {
-  if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
-    return err('UNSUPPORTED_ENV', 'Transcode mode requires a browser (createImageBitmap + Canvas)');
-  }
   if (input.byteLength > MAX_FILE_BYTES) {
     return err('TOO_LARGE', `File exceeds ${MAX_FILE_BYTES} byte limit`);
   }
@@ -46,6 +54,17 @@ export async function sanitizeTranscode(
   if (parsed.ok && parsed.value.segments.some((s) => s.kind === 'ANIM' || s.kind === 'acTL')) {
     warnings.push('Animated image: Mode B keeps only the first frame. Use Mode A to preserve animation.');
   }
+  // Decode-bomb guard, part 1: refuse on the *declared* dimensions
+  // before createImageBitmap allocates anything. Checking only after
+  // decode (the old behaviour) meant the bomb had already gone off.
+  const declared = parsed.ok ? parsed.value.dimensions : undefined;
+  if (declared && exceedsPixelCap(declared.width, declared.height)) {
+    return err('TOO_LARGE',
+      `Declared image size is ${declared.width}x${declared.height} (> ${MAX_PIXELS} pixels); refusing to decode`);
+  }
+  if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
+    return err('UNSUPPORTED_ENV', 'Transcode mode requires a browser (createImageBitmap + Canvas)');
+  }
   if (mime === 'image/jpeg') {
     warnings.push('JPEG has no alpha channel: transparent pixels are flattened (usually to black).');
   }
@@ -55,7 +74,9 @@ export async function sanitizeTranscode(
   let outBitmap: ImageBitmap | null = null;
   try {
     bitmap = await createImageBitmap(new Blob([input as BlobPart]), { imageOrientation: 'from-image' });
-    if (bitmap.width * bitmap.height > MAX_PIXELS) {
+    // Part 2: the header can lie about its size, so the decoded
+    // bitmap is checked again before any canvas is allocated.
+    if (exceedsPixelCap(bitmap.width, bitmap.height)) {
       return err('TOO_LARGE',
         `Decoded image is ${bitmap.width}x${bitmap.height} (> ${MAX_PIXELS} pixels); refusing to allocate canvas`);
     }

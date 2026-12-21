@@ -2,6 +2,9 @@ import type { ParsedMedia, Result, Segment, Finding, } from '../../types.js';
 import { ok, err, bytesPreview, asciiAt, pushSegment, newTagSink, addTag, addTags, finishTags, capWarnings, MAX_SEGMENTS } from '../../types.js';
 import { parseExif } from '../exif.js';
 import { classifyTags } from '../classifier.js';
+import {
+  computeCoverage, segmentIntervals, unaccountedFinding, type CoverageInterval,
+} from '../coverage.js';
 
 // VP8X feature flags (first payload byte): ICC 0x20, Alpha 0x10, EXIF 0x08, XMP 0x04, Animation 0x02
 export const VP8X_FLAG = { ICC: 0x20, ALPHA: 0x10, EXIF: 0x08, XMP: 0x04, ANIM: 0x02 } as const;
@@ -10,6 +13,12 @@ const KNOWN = new Set(['VP8 ', 'VP8L', 'VP8X', 'ANIM', 'ANMF', 'ALPH', 'EXIF', '
 // Fixed-size chunks: VP8X is exactly 10 bytes, ANIM exactly 6. A longer
 // payload is a stash with a friendly name; scrub rebuilds canonical.
 const FIXED_LENGTH: Record<string, number> = { VP8X: 10, ANIM: 6 };
+// Chunks that may appear at most once at top level. A second VP8X
+// must not rewrite the canvas size, and a second image chunk is a
+// stash behind a trusted name. ANMF repeats per frame, so it is out.
+const SINGLETON = new Set(['VP8X', 'ANIM', 'VP8 ', 'VP8L', 'ALPH', 'EXIF', 'XMP ', 'ICCP']);
+// VP8X flag bits outside ICC/Alpha/EXIF/XMP/Animation are reserved.
+export const VP8X_RESERVED_FLAG_MASK = 0xc1;
 
 export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   const fourcc = (o: number): string => asciiAt(b, o);
@@ -18,9 +27,27 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
   const riffEnd = Math.min(b.byteLength, 8 + u32le(4));
   const segments: Segment[] = [{ offset: 0, length: 12, kind: 'RIFF', label: 'RIFF/WEBP header', classification: 'structural' }];
   const sink = newTagSink(); const warnings: string[] = []; const extra: Finding[] = [];
+  if (8 + u32le(4) > b.byteLength) warnings.push('WebP: RIFF size exceeds file size');
   let dimensions: ParsedMedia['dimensions'];
+  const seenSingleton = new Set<string>();
+  // Pad/reserved bytes that are nonzero get reclassified as metadata
+  // in the coverage accounting, not hidden inside the image chunk.
+  const reservedIntervals: CoverageInterval[] = [];
   let i = 12;
   let trailingStart = riffEnd;
+
+  // Odd-length chunks carry one pad byte, which the spec says is 0.
+  // A nonzero pad is a 1-byte-per-chunk stash; report and zero it.
+  const checkPad = (offset: number, len: number, limit: number, label: string): void => {
+    if (len % 2 === 0) return;
+    const padAt = offset + 8 + len;
+    if (padAt < limit && b[padAt] !== 0) {
+      addTag(sink, { key: `NonZeroPad${label}`,
+        value: `pad byte 0x${b[padAt]!.toString(16).padStart(2, '0')} after ${label} chunk`,
+        offset: padAt, length: 1 });
+      reservedIntervals.push({ offset: padAt, length: 1, classification: 'metadata', priority: 2 });
+    }
+  };
 
   const tagChunk = (type: string, data: Uint8Array, offset: number, totalLen: number): void => {
     if (type === 'EXIF') {
@@ -45,17 +72,26 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     }
     let j = start + 8 + 16;
     let okParse = true;
+    const seenSub = new Set<string>();
     while (j + 8 <= end) {
       const sub = fourcc(j); const subLen = u32le(j + 4);
       if (j + 8 + subLen > end) { okParse = false; break; }
       const subData = b.subarray(j + 8, j + 8 + subLen);
       const subSegLen = Math.min(8 + subLen + (subLen % 2), end - j);
       const badFixed = FIXED_LENGTH[sub] !== undefined && subLen !== FIXED_LENGTH[sub];
-      const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed;
+      // VP8X/ANIM/ANMF have no business inside a frame.
+      const misplaced = sub === 'VP8X' || sub === 'ANIM' || sub === 'ANMF';
+      const duplicateSub = (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH')
+        && seenSub.has(sub);
+      if (sub === 'VP8 ' || sub === 'VP8L' || sub === 'ALPH') seenSub.add(sub);
+      const meta = sub === 'EXIF' || sub === 'XMP ' || sub === 'ICCP' || !KNOWN.has(sub) || badFixed || misplaced || duplicateSub;
       if (!pushSegment(segments, { offset: j, length: subSegLen, kind: `ANMF/${sub.trim()}`,
         label: `ANMF/${sub}`, classification: meta ? 'metadata' : 'image',
-        preview: bytesPreview(subData) })) return false;
-      if (!KNOWN.has(sub) || badFixed) {
+        preview: bytesPreview(subData), ...(duplicateSub ? { duplicate: true } : {}) })) return false;
+      checkPad(j, subLen, end, `ANMF/${sub.trim()}`);
+      if (duplicateSub) {
+        addTag(sink, { key: `DuplicateChunkANMF${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
+      } else if (!KNOWN.has(sub) || badFixed || misplaced) {
         addTag(sink, { key: `UnknownChunk${sub.trim()}`, value: bytesPreview(subData, 120), offset: j, length: 8 + subLen });
       } else {
         tagChunk(sub, subData, j, 8 + subLen);
@@ -84,14 +120,21 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     const badFixed = FIXED_LENGTH[type] !== undefined && len !== FIXED_LENGTH[type];
     if (badFixed) warnings.push(`WebP: ${type.trim()} length ${len} violates spec; treated as metadata carrier`);
     const badAnmf = type === 'ANMF' && len < 16;
-    const meta = type === 'EXIF' || type === 'XMP ' || type === 'ICCP' || !KNOWN.has(type) || badFixed || badAnmf;
+    const duplicate = SINGLETON.has(type) && seenSingleton.has(type);
+    if (SINGLETON.has(type)) seenSingleton.add(type);
+    if (duplicate) warnings.push(`WebP: duplicate ${type.trim()} chunk at ${i}; only the first is kept`);
+    const meta = type === 'EXIF' || type === 'XMP ' || type === 'ICCP' || !KNOWN.has(type) || badFixed || badAnmf || duplicate;
     const segLen = Math.min(8 + len + (len % 2), riffEnd - i);
     if (segLen < 8 + len + (len % 2)) warnings.push(`WebP: chunk ${type.trim()} missing pad byte`);
     if (!pushSegment(segments, { offset: i, length: segLen, kind: type.trim(), label: type,
-      classification: meta ? 'metadata' : 'image', preview: bytesPreview(data) })) {
+      classification: meta ? 'metadata' : 'image', preview: bytesPreview(data),
+      ...(duplicate ? { duplicate: true } : {}) })) {
       return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, i);
     }
-    if (!KNOWN.has(type) || badFixed) {
+    checkPad(i, len, riffEnd, type.trim());
+    if (duplicate && type !== 'EXIF' && type !== 'XMP ' && type !== 'ICCP') {
+      addTag(sink, { key: `DuplicateChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
+    } else if (!KNOWN.has(type) || badFixed) {
       addTag(sink, { key: `UnknownChunk${type.trim()}`, value: bytesPreview(data, 120), offset: i, length: 8 + len });
     }
     if (type === 'ANMF') {
@@ -100,25 +143,51 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
         return err('MALFORMED', `WebP: more than ${MAX_SEGMENTS} chunks`, i);
       }
       void before;
-    } else if (type === 'VP8X' && len >= 10) {
+    } else if (type === 'VP8X' && len >= 10 && !duplicate) {
       const w = 1 + (data[4]! | (data[5]! << 8) | (data[6]! << 16));
       const h = 1 + (data[7]! | (data[8]! << 8) | (data[9]! << 16));
-      dimensions = { width: w, height: h };
+      if (!dimensions) dimensions = { width: w, height: h };
       const flags = data[0]!;
       if (flags & VP8X_FLAG.EXIF) addTag(sink, { key: 'VP8X-EXIF-flag', value: 'set', offset: i, length: 8 + len });
       if (flags & VP8X_FLAG.XMP) addTag(sink, { key: 'XMP', value: 'VP8X flag set', offset: i, length: 8 + len });
-    } else if (type === 'VP8L' && len >= 5 && data[0] === 0x2f) {
+      // Payload bytes 1-3 are reserved (must be 0), as are the flag
+      // bits outside the five feature flags.
+      if ((flags & VP8X_RESERVED_FLAG_MASK) !== 0
+          || data[1] !== 0 || data[2] !== 0 || data[3] !== 0) {
+        addTag(sink, { key: 'ReservedBytesVP8X',
+          value: `flags 0x${flags.toString(16).padStart(2, '0')}, reserved ${bytesPreview(data.subarray(1, 4))}`,
+          offset: i + 8, length: 4 });
+        reservedIntervals.push({ offset: i + 9, length: 3, classification: 'metadata', priority: 2 });
+      }
+    } else if (type === 'VP8L' && len >= 5 && data[0] === 0x2f && !duplicate) {
       const bits = data[1]! | (data[2]! << 8) | (data[3]! << 16) | (data[4]! << 24);
-      dimensions = { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
-    } else if (type === 'VP8 ' && len >= 10 && data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a) {
-      dimensions = {
-        width: (data[6]! | (data[7]! << 8)) & 0x3fff,
-        height: (data[8]! | (data[9]! << 8)) & 0x3fff,
-      };
-    } else {
+      if (!dimensions) {
+        dimensions = { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+      }
+      // Top 3 bits of the header word are a version that must be 0.
+      if ((bits >>> 29) !== 0) {
+        addTag(sink, { key: 'ReservedBytesVP8L',
+          value: `version bits ${bits >>> 29}`, offset: i + 12, length: 1 });
+        reservedIntervals.push({ offset: i + 12, length: 1, classification: 'metadata', priority: 2 });
+      }
+    } else if (type === 'VP8 ' && len >= 10 && data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a && !duplicate) {
+      if (!dimensions) {
+        dimensions = {
+          width: (data[6]! | (data[7]! << 8)) & 0x3fff,
+          height: (data[8]! | (data[9]! << 8)) & 0x3fff,
+        };
+      }
+    } else if (!duplicate || type === 'EXIF' || type === 'XMP ' || type === 'ICCP') {
+      // Duplicate metadata chunks still get their contents reported;
+      // duplicate image/VP8X/ANIM chunks were tagged above.
       tagChunk(type, data, i, 8 + len);
     }
     i += 8 + len + (len % 2);
+  }
+  if (trailingStart === riffEnd && i < riffEnd) {
+    // Bytes inside the RIFF size that hold no chunk header: coverage
+    // counts them unaccounted, scrub rebuilds without them.
+    warnings.push(`WebP: ${riffEnd - i} leftover byte(s) inside RIFF size`);
   }
   if (trailingStart < b.byteLength) {
     if (!pushSegment(segments, { offset: trailingStart, length: b.byteLength - trailingStart, kind: 'TRAILING', label: 'Bytes after RIFF size', classification: 'trailing', preview: bytesPreview(b.subarray(trailingStart)) })) {
@@ -127,8 +196,12 @@ export function parseWebp(b: Uint8Array): Result<ParsedMedia> {
     extra.push({ ruleId: 'META-TRAIL-008', severity: 'HIGH', offset: trailingStart, length: b.byteLength - trailingStart, key: 'TrailingBytes', preview: bytesPreview(b.subarray(trailingStart)), remediation: 'Truncate to RIFF size (either mode)' });
   }
   const tags = finishTags(sink);
-  const findings = [...classifyTags(tags), ...extra];
+  const coverage = computeCoverage(b,
+    [...segmentIntervals(segments), ...reservedIntervals]);
+  const unaccounted = unaccountedFinding(coverage);
+  const findings = [...classifyTags(tags), ...extra,
+    ...(unaccounted ? [unaccounted] : [])];
   const capped = capWarnings(warnings);
-  return ok(dimensions ? { format: 'webp', dimensions, segments, tags, findings, warnings: capped }
-                       : { format: 'webp', segments, tags, findings, warnings: capped });
+  return ok(dimensions ? { format: 'webp', dimensions, segments, tags, findings, warnings: capped, coverage }
+                       : { format: 'webp', segments, tags, findings, warnings: capped, coverage });
 }

@@ -38,8 +38,10 @@ function renderReport(title: string, r: AuditReport): string {
     ? `<tr><td colspan="5">…and ${r.findings.length - MAX_RENDER_FINDINGS} more findings (see JSON export)</td></tr>` : '';
   const moreWarnings = r.warnings.length > MAX_RENDER_WARNINGS
     ? `<p class="warn">…and ${r.warnings.length - MAX_RENDER_WARNINGS} more warnings</p>` : '';
+  const cov = r.byte_coverage;
   return `<h2>${esc(title)}</h2>
-    <p>${r.format} · ${r.byte_size} bytes · residual score <b>${r.residual_score}/100</b><br/>sha256 ${r.sha256_input}</p>
+    <p>${r.format} · ${r.byte_size} bytes · residual score <b>${r.residual_score}/100</b><br/>sha256 ${r.sha256_input}<br/>
+    byte coverage: image ${cov.image_bytes} · structural ${cov.structural_bytes} · metadata ${cov.metadata_bytes} · trailing ${cov.trailing_bytes} · unaccounted ${cov.unaccounted_bytes} (${cov.unaccounted_pct.toFixed(2)}%, ${cov.unaccounted_nonzero_bytes} nonzero)</p>
     <div class="bar">${bar}</div>
     ${r.warnings.slice(0, MAX_RENDER_WARNINGS).map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join('')}${moreWarnings}
     <table><tr><th>Rule</th><th>Severity</th><th>Offset</th><th>Key</th><th>Preview</th></tr>${rows || '<tr><td colspan="5">No findings</td></tr>'}${moreFindings}</table>`;
@@ -155,7 +157,7 @@ $('sanitize').addEventListener('click', async () => {
       })) };
     el0.innerHTML = `<h2>Batch — ${s.total} files</h2>
       <p>${s.succeeded} ok · ${s.failed} failed · ${s.totalBytesIn} → ${s.totalBytesOut} bytes ·
-      HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles}</p>`
+      HIGH findings ${s.findingsBySeverity.HIGH} · high-risk files ${s.highRiskFiles} · cleared ${s.clearedFiles} · unaccounted nonzero bytes ${s.totalUnaccountedNonzeroBytes}</p>`
       + batchResult.items.map((item, idx) => item.report
         ? renderReport(item.name, item.report)
           + `<p>Post-scrub score ${item.verify?.post_scrub_residual_score}/100 · high-risk cleared: <b>${item.verify?.high_risk_cleared}</b></p>`

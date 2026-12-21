@@ -49,6 +49,7 @@ export async function audit(b: Uint8Array): Promise<Result<AuditReport>> {
     byte_size: b.byteLength,
     format: p.format,
     structural_segments: p.segments,
+    byte_coverage: p.coverage,
     tags: p.tags,
     findings: p.findings,
     warnings: p.warnings,

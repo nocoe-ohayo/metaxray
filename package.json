@@ -1,0 +1,53 @@
+{
+  "name": "metaxray",
+  "version": "0.2.0",
+  "description": "Verifiable, zero-exfiltration, dual-mode client-side media metadata auditing and sanitization workbench",
+  "license": "MIT",
+  "author": "nocoe",
+  "homepage": "https://github.com/nocoe-ohayo/metaxray",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nocoe-ohayo/metaxray.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nocoe-ohayo/metaxray/issues"
+  },
+  "keywords": [
+    "exif",
+    "metadata",
+    "privacy",
+    "jpeg",
+    "png",
+    "webp",
+    "heic",
+    "gps",
+    "sanitize",
+    "zero-upload",
+    "client-side",
+    "forensics"
+  ],
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit",
+    "test:e2e": "playwright test tests/e2e",
+    "bench": "tsx benchmarks/run_bench.ts",
+    "check": "npm run typecheck && npm test && npm run build",
+    "single": "npm run build && node scripts/make-single-file.mjs",
+    "demo": "npm run build && npx vite preview --open \"/?demo=1\""
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.0"
+  }
+}

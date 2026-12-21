@@ -1,0 +1,22 @@
+name: Feature request
+description: A metadata carrier, format, or workflow MetaXray should handle
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What leaks or what workflow is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: >
+        How should it be reported (rule/severity) and scrubbed?
+        Note anything that must stay local / bounded / dependency-free.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

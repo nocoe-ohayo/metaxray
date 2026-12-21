@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to MetaXray are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- Rule `META-TEXT-009` (MEDIUM): free-text and unknown metadata carriers
+  (JPEG COM, PNG text Author/Title/…, unknown PNG ancillary chunks,
+  unknown WebP chunks, unknown JPEG APPn segments, HEIC `free`/`skip`
+  padding boxes) are now reported, not just dropped.
+- JFXX thumbnail, ExtendedXMP, and MP Extension (MPF) detection in JPEG;
+  `keepIcc` now keeps only actual `ICC_PROFILE` APP2 segments.
+- VP8/VP8L dimension parsing for simple (non-VP8X) WebP files.
+- Repository hardening: CI (Node 20/22 + Playwright zero-exfiltration e2e),
+  CodeQL, Dependabot, issue/PR templates, SECURITY / CONTRIBUTING /
+  CODE_OF_CONDUCT, MIT license.
+
+### Fixed
+
+- HEIC: a nested container leftover no longer truncates the file at that
+  offset (it is zeroed in place; only top-level trailing bytes truncate).
+- HEIC: `iloc` items with `data_reference_index != 0` or
+  `construction_method != 0` are no longer parsed/zeroed as if their
+  extents were absolute file offsets.
+- WebP: a chunk crossing the RIFF boundary is treated as trailing payload
+  instead of overlapping it; missing pad bytes are warned and clamped.
+- EXIF: TIFF type sizes for SBYTE/SSHORT/SLONG/SRATIONAL/FLOAT/DOUBLE and
+  signed value decoding; XMLPacket/IPTC/XP* tag names; stored ASCII tag
+  values capped so hostile strings cannot bloat the JSON receipt.
+- Mode B transcode never throws (structured errors), clamps quality to
+  0.70–1.00, caps decoded pixels at 100 MP, reports the browser's actual
+  output MIME, and warns on animation flattening / JPEG alpha flattening /
+  unmeasured PSNR.
+- Verify: `removed_findings` is a multiset diff; `integrity_verified`
+  requires image data and no structural-damage warnings.
+- Batch: NaN concurrency and throwing progress callbacks no longer sink
+  the batch; audit-only `totalBytesOut` mirrors bytes-in.
+- UI: ingest race guard, pre-read file/batch size limits, export filename
+  follows the output MIME, deferred blob-URL revocation.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- Offset-aware JPEG/PNG/WebP/HEIC structural scanners, bounded EXIF/GPS
+  parser, deterministic rules META-GPS-001 … META-TRAIL-008, residual score.
+- Mode A lossless byte-level scrubbing (HEIC payloads zeroed in place to
+  preserve `iloc` offsets) and Mode B canvas re-encode with PSNR/RMSE.
+- Closed-loop re-audit verification with JSON receipt; batch processing;
+  standalone HTML report export; in-memory synthetic samples.
+- Strict CSP (`connect-src 'none'`), zero runtime dependencies, and a
+  Playwright e2e test asserting zero outbound requests.

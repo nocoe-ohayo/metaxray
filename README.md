@@ -1,0 +1,147 @@
+# MetaXray
+
+**Your photo knows where you live. MetaXray shows you exactly what it
+carries, strips it, and proves it's gone — without uploading a single byte.**
+**你的照片知道你住哪。MetaXray 把它藏的东西全摊开给你看，删干净，再证明删干净了——全程零上传。**
+
+[![CI](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/nocoe-ohayo/metaxray/actions/workflows/codeql.yml/badge.svg)](https://github.com/nocoe-ohayo/metaxray/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](tsconfig.json)
+[![Runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-brightgreen.svg)](package.json)
+[![Zero upload](https://img.shields.io/badge/upload-0%20bytes-success.svg)](#guarantees--limits)
+
+### ▶ [Try it in 10 seconds — live demo](https://nocoe-ohayo.github.io/metaxray/?demo=1)
+
+No install, no file needed: the demo link loads a synthetic photo with
+fake GPS/serial/XMP and runs the full audit → scrub → re-audit loop.
+Or grab the **single-file build** (`npm run single` → `dist/metaxray.html`,
+~52 KB) and double-click it — works offline, forever.
+
+![MetaXray demo: synthetic sample audited at residual score 100/100 with GPS/XMP/trailing findings, scrubbed, then re-audited at 0/100](docs/demo.gif)
+
+Most "remove EXIF" tools make you upload the very photo you're trying to
+protect, and the ones built into social apps quietly leave XMP packets,
+PNG text chunks, WebP EXIF chunks, embedded thumbnails (which can show
+the part you cropped out!), or bytes appended after the image ends.
+MetaXray enumerates every segment with byte offsets, scrubs at the byte
+level or by re-encoding, then **re-audits the output with the same
+engine** — "removed" is an executable assertion, not marketing. A
+Playwright test intercepts all network traffic and asserts zero outbound
+requests; the page itself ships CSP `connect-src 'none'`.
+
+**Share card**: after a scrub, export a 1200×630 PNG card (scores and
+rule IDs only — no filename, no coordinates, nothing to leak) and post
+your before/after:
+
+![MetaXray share card example: 100/100 before, 0/100 after re-audit, 0 bytes uploaded](docs/share-card.png)
+
+Formats: **JPEG · PNG · WebP · HEIC/HEIF**, single file or batch.
+Full threat model (A1–A4), invariants (I1–I3), and honest non-goals:
+[`SPEC.md`](SPEC.md). 中文推广文案在 [`docs/promo/`](docs/promo/)。
+
+## Why
+
+"Remove EXIF" tools usually ask you to upload the very photo you're trying
+to protect, and platform strippers routinely leave XMP packets, PNG text
+chunks, WebP EXIF chunks, embedded thumbnails, or trailing bytes behind.
+MetaXray enumerates every segment with byte offsets, shows what it found,
+scrubs it, then re-audits the output with the same engine so the claim
+"removed" is an executable assertion, not marketing.
+
+## Modes
+
+- **Mode A — Lossless scrub**: drops metadata segments/chunks at the byte
+  level; pixels untouched. Warns if EXIF orientation would be lost.
+- **Mode B — Re-encode**: decodes (orientation baked in), redraws on a
+  fresh canvas, re-encodes; reports size delta, latency, PSNR/RMSE.
+- **HEIC/HEIF**: ISO-BMFF box walker — Exif/XMP items located via
+  meta/iinf+iloc, udta ©xyz GPS, mvhd timestamps, colr ICC, trailing bytes.
+  Lossless scrub zeroes metadata payloads in place (iloc offsets preserved).
+- **Batch**: drop multiple files; bounded-concurrency audit + scrub +
+  re-audit with per-file errors and a summary.
+- **HTML report export**: standalone script-free report (single or batch),
+  safe to attach/share; metadata text is HTML-escaped.
+
+## What it catches
+
+| Rule | Severity | Examples |
+|---|---|---|
+| `META-GPS-001` | HIGH | GPS coordinates/timestamps, `©xyz`, GPS text chunks |
+| `META-ID-002` | HIGH | camera/lens serials, owner, `ImageUniqueID` |
+| `META-TIME-003` | MEDIUM | capture/modify timestamps, PNG `tIME`, HEIC `mvhd` |
+| `META-DEV-004` | MEDIUM | make/model/software/lens/MakerNote |
+| `META-XMP-005` | MEDIUM | XMP packets (incl. ExtendedXMP), edit history, document IDs |
+| `META-THUMB-006` | MEDIUM | embedded thumbnails (EXIF, JFXX, MPF index) |
+| `META-ICC-007` | LOW | ICC profiles (dropping may shift colors; opt-in keep) |
+| `META-TRAIL-008` | HIGH | bytes appended after EOI / IEND / RIFF / last box |
+| `META-TEXT-009` | MEDIUM | comments, free text, unknown ancillary/APPn/chunks, padding boxes |
+
+Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`. Unknown metadata
+carriers are guilty until proven innocent: if MetaXray cannot prove a
+segment/chunk/box is rendering data, it reports and removes it.
+
+
+> **Honest limit:** re-audit uses the same engine that scrubbed, so a
+> carrier the parser cannot recognize would be missed twice — a 0 score
+> means "nothing this engine knows remains", not a proof of absolute
+> cleanliness. Unknown carriers are reported+removed to narrow that gap,
+> and for high-stakes photos cross-check the output with `exiftool`.
+
+## Architecture
+
+```text
+src/audit/      offset-aware JPEG/PNG/WebP/HEIC scanners, bounded EXIF
+                parser, deterministic classifier, SHA-256 audit report
+src/sanitize/   Mode A byte-level scrub · Mode B canvas re-encode + PSNR
+src/verify/     closed-loop re-audit with the same engine (invariant I2)
+src/batch/      bounded-concurrency multi-file audit/scrub/verify
+src/report/     standalone script-free HTML report export
+src/fixtures/   in-memory synthetic samples (fake GPS/serial/XMP, no PII)
+tests/          vitest unit suite + Playwright zero-exfiltration e2e
+```
+
+Full threat model (A1–A4), invariants (I1–I3), and non-goals: `SPEC.md`.
+
+## Run
+
+```sh
+npm install
+npm run dev        # http://127.0.0.1:5173
+npm test           # unit tests (vitest)
+npm run typecheck  # tsc strict
+npm run check      # typecheck + unit + production build
+npm run bench      # synthetic-corpus benchmark
+npm run single     # one self-contained dist/metaxray.html (~52 KB)
+npm run demo       # build + open the ?demo=1 auto-run sample
+npx playwright install --only-shell chromium   # one-time, for e2e
+npm run test:e2e   # zero-exfiltration e2e against the production build
+```
+
+Drop a file, paste from clipboard, or click **Load synthetic sample** —
+an in-memory JPEG with fake GPS/serial/XMP/trailing payload, no real PII.
+
+## Guarantees & limits
+
+- CSP `connect-src 'none'` (plus `form-action 'none'`), zero runtime
+  dependencies, zero telemetry. A Playwright e2e test intercepts all
+  requests/WebSockets across load → sample → sanitize against the
+  production build and asserts zero outbound traffic and zero CSP
+  violations (`npm run test:e2e`, passing).
+- Bounded parsing: 50 MiB cap, IFD depth/tag limits, cyclic-pointer guard.
+- Out of scope (no claims made): pixel steganography, PRNU, quantization
+  fingerprints in lossless mode, visual content, video/audio containers.
+  See `SPEC.md` for the full threat model.
+
+## Security & contributing
+
+Found metadata that survives scrubbing unreported, a parser crash, or any
+outbound request? That is a security bug — please report it privately per
+[`SECURITY.md`](SECURITY.md), with synthetic samples only. Contributions
+welcome; the ground rules (zero exfiltration, bounded parsing, report
+what you scrub) are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Release
+history: [`CHANGELOG.md`](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE)

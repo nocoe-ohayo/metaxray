@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<meta name="description" content="See exactly what metadata your photo carries, remove it locally, and prove it is gone. Zero upload, zero telemetry." />
+<meta name="theme-color" content="#0d1117" />
+<meta property="og:title" content="MetaXray — what is your photo carrying?" />
+<meta property="og:description" content="See the GPS, serials and editing history hidden in a photo, strip them locally, and prove they are gone. 0 bytes uploaded." />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://raw.githubusercontent.com/nocoe-ohayo/metaxray/main/docs/social-preview.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<title>MetaXray — local media metadata auditor</title>
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<header>
+  <h1>MetaXray</h1>
+  <p class="badge">Offline Ready · CSP connect-src 'none' · 0 Outbound Requests</p>
+  <p>100% local metadata audit &amp; sanitization. Files never leave this tab.</p>
+</header>
+<main>
+  <section id="drop" tabindex="0">
+    <p>Drop JPEG / PNG / WebP / HEIC files here (multiple = batch), paste (Ctrl+V), or</p>
+    <input type="file" id="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" />
+    <button id="sample">Load synthetic sample (fake GPS)</button>
+  </section>
+  <section id="controls" hidden>
+    <label><input type="radio" name="mode" value="lossless" checked /> Mode A — Lossless scrub</label>
+    <label><input type="radio" name="mode" value="transcode" /> Mode B — Re-encode</label>
+    <button id="sanitize">Sanitize &amp; re-audit</button>
+    <button id="export-img" disabled>Export sanitized image</button>
+    <button id="export-json" disabled>Export JSON receipt</button>
+    <button id="export-html" disabled>Export HTML report</button>
+    <button id="export-card" disabled>Export share card (PNG)</button>
+  </section>
+  <section id="results"></section>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

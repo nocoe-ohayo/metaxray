@@ -1,7 +1,7 @@
 {
   "name": "metaxray",
   "version": "0.3.0",
-  "description": "See what your photo carries (GPS, serials, C2PA, AI prompts), scrub it locally, prove it is gone. Zero upload. Web workbench + CLI.",
+  "description": "check what your photos leak (gps etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
   "homepage": "https://github.com/nocoe-ohayo/metaxray",

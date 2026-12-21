@@ -1,42 +1,28 @@
-# Security Policy
+# security
 
-MetaXray is a privacy tool: a parser bypass or an exfiltration bug is a
-security vulnerability, not a cosmetic bug.
+this is a privacy tool, so a parser bypass or anything phoning home
+is a security bug, not a cosmetic one. if you find one, please report
+it privately via github security advisories (security tab → report a
+vulnerability) instead of a public issue. if that doesn't work for
+you, open a minimal public issue saying you have a security report and
+how to reach you — no details, no sample files.
 
-## Reporting a vulnerability
+never attach a real photo or real metadata. reproduce with the
+built-in synthetic sample or a hand-built file with fake values.
 
-Please report privately via GitHub Security Advisories
-(**Security → Report a vulnerability** on the repository) instead of
-opening a public issue. If that is unavailable, open a minimal public
-issue saying only that you have a security report and how to reach you —
-do not include exploit details or sample files.
+especially in scope:
 
-**Never attach real photos or real metadata** to a report. Reproduce with
-the built-in synthetic sample or a hand-built container with fake values.
+- metadata that survives scrubbing without being reported (silent leak)
+- any outbound network request, telemetry, or csp bypass
+- parser crashes/hangs/huge allocations on malformed input — parsers
+  should return structured errors, not throw
+- xss through metadata previews, filenames, or exported html reports
+- scrubbing that corrupts the image while claiming it's fine
 
-Especially in scope:
+out of scope (see SPEC.md): pixel steganography, sensor prnu,
+quantization-table fingerprints in lossless mode, what's visibly in
+the photo, os/filesystem metadata.
 
-- Metadata that survives Mode A/B scrubbing without being reported as a
-  retained finding (silent leakage).
-- Any outbound network request, telemetry, or CSP bypass.
-- Parser crashes, hangs, unbounded allocation, or throws on malformed
-  input (the parsers must return structured errors).
-- XSS through metadata previews, filenames, or exported HTML reports.
-- Scrubbing that corrupts the image container while claiming integrity.
-
-Out of scope (documented non-goals, see `SPEC.md`): pixel-domain
-steganography, sensor PRNU, quantization-table fingerprints in lossless
-mode, visual content, OS/filesystem metadata.
-
-## Supported versions
-
-| Version | Supported |
-|---|---|
-| 0.2.x | ✅ |
-| < 0.2 | ❌ |
-
-## Disclosure
-
-We aim to acknowledge reports within 7 days and to ship a fix or a
-documented mitigation before public disclosure. Credit is given in the
-changelog unless you prefer otherwise.
+only the latest version gets fixes, it's a small project. i'll try to
+reply within a week and credit you in the changelog unless you'd
+rather not.

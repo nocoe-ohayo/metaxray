@@ -160,3 +160,11 @@ history: [`CHANGELOG.md`](CHANGELOG.md).
 ## License
 
 [MIT](LICENSE)
+
+## nocoe 的 Android 安全工具箱
+
+- **MetaXray**（本仓库）— 零上传图片元数据审计/清洗，浏览器本地跑，复查 100→0
+- [cn-sdk-atlas](https://github.com/nocoe-ohayo/cn-sdk-atlas) — 国产 Android SDK 指纹库 + 检测 CLI，56 个 SDK
+- [APKHawk](https://github.com/nocoe-ohayo/apkhawk) — 零依赖 APK 安全扫描 CLI，30 条规则，SARIF 输出
+- [android-vuln-hunter-skills](https://github.com/nocoe-ohayo/android-vuln-hunter-skills) — 13 个 Agent Skills，让 AI 像 Android 安全研究员一样审计 APK
+- [VulnTriage MCP](https://github.com/nocoe-ohayo/vulntriage-mcp) — 确定性漏洞分级 MCP 工具：评分/CVSS/查重/Jira 草稿

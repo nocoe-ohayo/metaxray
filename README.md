@@ -26,7 +26,8 @@ https://nocoe-ohayo.github.io/metaxray/?demo=1
 (?demo=ai, ?demo=rtf, ?demo=all for the batch, same idea)
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf. ok all of them
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
+pptx epub odt ods odp. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -152,7 +153,20 @@ annotation groups with author names. all cut, rest byte
 for byte. unknown destinations stay, some are shapes.
 hyperlink urls stay, visible structure. unbalanced braces
 or bin lying: scrub says no.
-443 tests. i test a lot because parser bug = leak still there.
+docx/xlsx/pptx/epub/odt/ods/odp: office docs are zips with a
+diary inside. docProps (author/company/manager/template path/
+edit minutes), comments + people, customXml, embedded objects,
+printer settings, external links, page-one thumbnail, settings
+rsids + attached template, revision author/date + rsid attrs
+through the body xml, epub creator/publisher/identifier, odf
+meta + annotations + tracked changes. and the zip itself:
+entry timestamps, extra fields, comments. scrub rebuilds the
+zip, kept entries keep their compressed bytes verbatim,
+metadata parts emptied or dropped with their refs cleaned,
+body text same. plain .zip i dont claim, only documents i
+can name. encrypted / crc lying / central-vs-local disagree:
+scrub says no.
+455 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

@@ -42,7 +42,9 @@ export function summarizeReport(r: AuditReport): PlainSummary {
   const noun = r.format === 'mp4' || r.format === 'mov'
     || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' ? 'video'
     : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'aiff' || r.format === 'au' ? 'audio file'
-    : r.format === 'pdf' || r.format === 'rtf' ? 'document'
+    : r.format === 'pdf' || r.format === 'rtf' || r.format === 'docx'
+    || r.format === 'xlsx' || r.format === 'pptx' || r.format === 'epub'
+    || r.format === 'odt' || r.format === 'ods' || r.format === 'odp' ? 'document'
     : r.format === 'svg' || r.format === 'psd' || r.format === 'midi' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];

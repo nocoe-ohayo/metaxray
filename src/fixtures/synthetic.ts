@@ -1,5 +1,6 @@
 import { crc32, PNG_SIG } from '../audit/formats/png.js';
 import { VP8X_FLAG } from '../audit/formats/webp.js';
+import { makeZip } from '../batch/zip.js';
 
 // In-memory synthetic samples with fake GPS / serial / XMP / trailing payload.
 // No external files, no real PII. Used by UI demo button and unit tests.
@@ -628,4 +629,75 @@ export const DEMO_SAMPLES: DemoSample[] = [
   { id: 'c2pa', name: 'fake-c2pa.jpg', label: 'c2pa jpeg: provenance + comment', build: syntheticJpegC2pa },
   { id: 'gif', name: 'fake.gif', label: 'gif: gps hiding in xmp', build: syntheticGif },
   { id: 'rtf', name: 'fake-doc.rtf', label: 'rtf: author/company/token/rsid', build: syntheticRtf },
+  { id: 'docx', name: 'fake-doc.docx', label: 'docx: author/comments/template/token', build: syntheticDocx },
 ];
+
+/** DOCX carrying the whole diary: core/app/custom props,
+ *  comments with a fake token, attached template path,
+ *  rsids, revision author, customXml, embedded object,
+ *  thumbnail. Body text is innocent. Store-only zip built
+ *  in the tab, same as everything else here. */
+export function syntheticDocx(): Uint8Array {
+  const x = (s: string): Uint8Array => enc(s);
+  return makeZip([
+    { name: '[Content_Types].xml', data: x(
+      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
+      + '<Override PartName="/customXml/item1.xml" ContentType="application/xml"/>'
+      + '</Types>') },
+    { name: '_rels/.rels', data: x(
+      '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+      + '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>'
+      + '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/>'
+      + '</Relationships>') },
+    { name: 'word/document.xml', data: x(
+      '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+      + '<w:p w:rsidR="00AB12CD"><w:r><w:t>hello world, this part is just the document.</w:t></w:r>'
+      + '<w:commentRangeStart w:id="0"/><w:r><w:t>commented bit</w:t></w:r><w:commentRangeEnd w:id="0"/>'
+      + '<w:r><w:commentReference w:id="0"/></w:r></w:p>'
+      + '<w:p><w:ins w:id="1" w:author="Fake Author" w:date="2026-12-22T05:00:00Z"><w:r><w:t>inserted later</w:t></w:r></w:ins></w:p>'
+      + '</w:body></w:document>') },
+    { name: 'word/_rels/document.xml.rels', data: x(
+      '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/>'
+      + '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/>'
+      + '</Relationships>') },
+    { name: 'word/comments.xml', data: x(
+      '<?xml version="1.0"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + `<w:comment w:id="0" w:author="Fake Author" w:date="2026-12-22T05:00:00Z" w:initials="FA">`
+      + `<w:p><w:r><w:t>note to self, token is ghp_${'x'.repeat(36)} dont share</w:t></w:r></w:p></w:comment></w:comments>`) },
+    { name: 'word/settings.xml', data: x(
+      '<?xml version="1.0"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+      + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<w:attachedTemplate r:id="rId1"/><w:rsids><w:rsid w:val="00AB12CD"/></w:rsids>'
+      + '<w:docVars><w:docVar w:name="Project" w:val="secret-project"/></w:docVars></w:settings>') },
+    { name: 'word/_rels/settings.xml.rels', data: x(
+      '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate"'
+      + ' Target="file:///C:/Users/fake/Documents/Normal.dotm" TargetMode="External"/></Relationships>') },
+    { name: 'docProps/core.xml', data: x(
+      '<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"'
+      + ' xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">'
+      + '<dc:title>my diary</dc:title><dc:creator>Fake Author</dc:creator>'
+      + '<cp:lastModifiedBy>Fake Author</cp:lastModifiedBy><cp:revision>7</cp:revision>'
+      + '<dcterms:created>2026-12-20T05:00:00Z</dcterms:created>'
+      + '<dcterms:modified>2026-12-22T05:00:00Z</dcterms:modified></cp:coreProperties>') },
+    { name: 'docProps/app.xml', data: x(
+      '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+      + '<Template>Normal.dotm</Template><TotalTime>42</TotalTime><Words>12</Words>'
+      + '<Application>FakeWord</Application><Company>Fake Inc</Company><Manager>Fake Boss</Manager></Properties>') },
+    { name: 'docProps/custom.xml', data: x(
+      '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"'
+      + ' xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+      + '<property name="Client"><vt:lpwstr>Fake Client Ltd</vt:lpwstr></property></Properties>') },
+    { name: 'customXml/item1.xml', data: x('<root><secret>custom xml stash</secret></root>') },
+    { name: 'word/embeddings/oleObject1.bin', data: x('FAKE-OLE-OBJECT') },
+    { name: 'docProps/thumbnail.jpeg', data: x('FAKE-THUMBNAIL') },
+  ]);
+}

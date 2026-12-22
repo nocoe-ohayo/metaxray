@@ -72,6 +72,12 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('PIXELS')) out.push('BMP: no pixel data');
   } else if (p.format === 'rtf') {
     if (!kinds.has('DOCUMENT')) out.push('RTF: no rtf document');
+  } else if (p.format === 'docx' || p.format === 'xlsx' || p.format === 'pptx') {
+    if (!kinds.has('DOCUMENT')) out.push(`${p.format.toUpperCase()}: no document part`);
+  } else if (p.format === 'epub') {
+    if (!kinds.has('OPF')) out.push('EPUB: no opf');
+  } else if (p.format === 'odt' || p.format === 'ods' || p.format === 'odp') {
+    if (!kinds.has('CONTENT')) out.push(`${p.format.toUpperCase()}: no content.xml`);
   } else if (p.format === 'au') {
     if (!kinds.has('AUDIO')) out.push('AU: no audio data');
   } else if (p.format === 'pnm') {

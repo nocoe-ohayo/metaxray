@@ -31,6 +31,7 @@ declare const process: {
 // 测试里造 zlib 压缩的 iCCP/zTXt 用，运行时是真 node:zlib
 declare module 'node:zlib' {
   export function deflateSync(data: Uint8Array): Uint8Array;
+  export function deflateRawSync(data: Uint8Array): Uint8Array;
 }
 
 // version.spec 读 package.json 用

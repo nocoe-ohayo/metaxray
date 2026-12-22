@@ -106,11 +106,16 @@ export interface InflateResult {
 /** zlib 解压，输出超 maxOut 或结构不对就 null。不抛。
  *  Also reports what sits *after* the stream: garbage past the
  *  adler inside an IDAT/iCCP is a stash decoders ignore. */
-export function inflateZlibInfo(data: Uint8Array, maxOut: number): InflateResult | null {
-  if (data.byteLength < 6) return null;
-  const cmf = data[0]!; const flg = data[1]!;
-  if ((cmf & 0x0f) !== 8 || ((cmf << 8) + flg) % 31 !== 0 || (flg & 0x20)) return null;
-  let pos = 2; let bitBuf = 0; let bitCnt = 0;
+interface DeflateDone {
+  data: Uint8Array;
+  /** first byte not consumed by the deflate stream (bit tail aside) */
+  pos: number; bitBuf: number; bitCnt: number;
+}
+
+/** Raw RFC1951 deflate from `start`. Zip entries carry this with
+ *  no zlib wrapper and no adler, so the core lives on its own. */
+function inflateDeflate(data: Uint8Array, start: number, maxOut: number): DeflateDone | null {
+  let pos = start; let bitBuf = 0; let bitCnt = 0;
   const bits = (n: number): number => {
     while (bitCnt < n) {
       if (pos >= data.byteLength) return -1;
@@ -230,6 +235,29 @@ export function inflateZlibInfo(data: Uint8Array, maxOut: number): InflateResult
     }
     if (bfinal) break;
   }
+  return { data: out.slice(0, outLen), pos, bitBuf, bitCnt };
+}
+
+/** Raw deflate, exact-fit: nonzero bytes past the stream reject
+ *  (zero padding tolerated), same stash rule as inflateZlib. */
+export function inflateRaw(data: Uint8Array, maxOut: number): Uint8Array | null {
+  const r = inflateDeflate(data, 0, maxOut);
+  if (!r) return null;
+  for (let i = r.pos; i < data.byteLength; i++) {
+    if (data[i] !== 0) return null;
+  }
+  if (r.bitCnt >= 8 && (r.bitBuf & 0xff) !== 0) return null;
+  return r.data;
+}
+
+export function inflateZlibInfo(data: Uint8Array, maxOut: number): InflateResult | null {
+  if (data.byteLength < 6) return null;
+  const cmf = data[0]!; const flg = data[1]!;
+  if ((cmf & 0x0f) !== 8 || ((cmf << 8) + flg) % 31 !== 0 || (flg & 0x20)) return null;
+  const done = inflateDeflate(data, 2, maxOut);
+  if (!done) return null;
+  const out = done.data; const outLen = out.byteLength;
+  let pos = done.pos; let bitBuf = done.bitBuf; let bitCnt = done.bitCnt;
   // 尾巴上 4 字节 adler32，对不上就是假的/坏的
   const drop = bitCnt % 8; bitBuf >>>= drop; bitCnt -= drop;
   const tail: number[] = [];
@@ -251,7 +279,7 @@ export function inflateZlibInfo(data: Uint8Array, maxOut: number): InflateResult
   }
   if (!trailingNonZero && bitCnt >= 8 && (bitBuf & 0xff) !== 0) trailingNonZero = true;
   return {
-    data: out.slice(0, outLen),
+    data: out,
     trailingBytes: Math.floor(bitCnt / 8) + (data.byteLength - pos),
     trailingNonZero,
   };

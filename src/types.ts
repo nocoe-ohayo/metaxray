@@ -12,7 +12,8 @@ export const err = (code: AuditError['code'], message: string, offset?: number):
   offset === undefined ? { ok: false, error: { code, message } } : { ok: false, error: { code, message, offset } };
 
 export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'gif' | 'tiff'
-  | 'svg' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'ogg' | 'mkv' | 'webm' | 'pdf' | 'avi' | 'psd' | 'bmp' | 'ico' | 'tga' | 'aiff' | 'midi' | 'pnm' | 'au' | 'rtf';
+  | 'svg' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'ogg' | 'mkv' | 'webm' | 'pdf' | 'avi' | 'psd' | 'bmp' | 'ico' | 'tga' | 'aiff' | 'midi' | 'pnm' | 'au' | 'rtf'
+  | 'docx' | 'xlsx' | 'pptx' | 'epub' | 'odt' | 'ods' | 'odp';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
@@ -194,6 +195,8 @@ export const formatLabel = (f: Format): string =>
   f === 'jpeg' ? 'JPEG' : f === 'png' ? 'PNG' : f === 'webp' ? 'WebP'
   : f === 'avif' ? 'AVIF' : f === 'gif' ? 'GIF' : f === 'tiff' ? 'TIFF'
   : f === 'svg' ? 'SVG' : f === 'mp4' ? 'MP4' : f === 'mov' ? 'MOV'
+  : f === 'docx' ? 'DOCX' : f === 'xlsx' ? 'XLSX' : f === 'pptx' ? 'PPTX'
+  : f === 'epub' ? 'EPUB' : f === 'odt' ? 'ODT' : f === 'ods' ? 'ODS' : f === 'odp' ? 'ODP'
   : f === 'mp3' ? 'MP3' : f === 'flac' ? 'FLAC' : f === 'wav' ? 'WAV'
   : f === 'ogg' ? 'OGG' : f === 'mkv' ? 'MKV' : f === 'webm' ? 'WebM'
   : f === 'pdf' ? 'PDF' : f === 'avi' ? 'AVI' : f === 'psd' ? 'PSD' : f === 'bmp' ? 'BMP' : f === 'ico' ? 'ICO' : f === 'tga' ? 'TGA' : f === 'aiff' ? 'AIFF' : f === 'midi' ? 'MIDI' : f === 'pnm' ? 'PNM' : f === 'au' ? 'AU' : f === 'rtf' ? 'RTF' : 'HEIC';
@@ -203,5 +206,12 @@ export const formatMime = (f: Format): string =>
   : f === 'wav' ? 'audio/wav' : f === 'ogg' ? 'audio/ogg'
   : f === 'mkv' ? 'video/x-matroska' : f === 'webm' ? 'video/webm'
   : f === 'pdf' ? 'application/pdf' : f === 'avi' ? 'video/x-msvideo' : f === 'psd' ? 'image/vnd.adobe.photoshop' : f === 'bmp' ? 'image/bmp' : f === 'ico' ? 'image/x-icon' : f === 'tga' ? 'image/x-tga' : f === 'aiff' ? 'audio/aiff' : f === 'midi' ? 'audio/midi' : f === 'pnm' ? 'image/x-portable-anymap' : f === 'au' ? 'audio/basic' : f === 'rtf' ? 'application/rtf'
+  : f === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  : f === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  : f === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  : f === 'epub' ? 'application/epub+zip'
+  : f === 'odt' ? 'application/vnd.oasis.opendocument.text'
+  : f === 'ods' ? 'application/vnd.oasis.opendocument.spreadsheet'
+  : f === 'odp' ? 'application/vnd.oasis.opendocument.presentation'
   : `image/${f}`;
 export const formatExtension = (f: Format): string => (f === 'jpeg' ? 'jpg' : f);

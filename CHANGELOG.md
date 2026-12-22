@@ -1,5 +1,33 @@
 # changelog
 
+## 1.19.0
+
+- docx/xlsx/pptx/epub/odt/ods/odp now. office docs are
+  zips with a diary: docProps core/app/custom (author,
+  company, manager, template path, edit minutes), comments
+  + people, customXml, embedded objects, printer
+  settings, external links, thumbnail, settings rsids +
+  attached template, revision author/date + rsid attrs in
+  the body xml, epub opf creator/publisher/date/
+  identifier, odf meta.xml + annotations + tracked
+  changes + settings. zip level too: entry timestamps,
+  extra fields (ut/ntfs/unix uid-gid), entry + archive
+  comments, duplicate entries, prefix/trailing junk.
+  secret scan on all of it, token in a comment caught.
+- scrub rebuilds the zip with 1980 timestamps, no extras
+  or comments. kept entries keep compressed bytes
+  verbatim, props emptied to a valid shell, comments/
+  customXml/embeddings dropped with rels/content-types/
+  manifest refs cleaned, body xml loses only author/
+  date/rsid attrs + comment markers. epub identifier
+  becomes a zero uuid (readers require one), title stays.
+  plain .zip not claimed. encrypted, crc lying, central
+  vs local disagreeing, epub drm: scrub says no.
+- demo gallery gets a docx sample (?demo=docx).
+- verified with real libreoffice docx + odt: author
+  injected, scrubbed, converted back to text identical,
+  author gone from every part. 455 tests now.
+
 ## 1.18.0
 
 - demo is a gallery now, not one sample. photo (fake gps +

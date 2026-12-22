@@ -25,6 +25,7 @@ import { planMidiScrub } from '../audit/formats/midi.js';
 import { planPnmScrub } from '../audit/formats/pnm.js';
 import { planAuScrub } from '../audit/formats/au.js';
 import { planRtfScrub } from '../audit/formats/rtf.js';
+import { planZipDocScrub } from '../audit/formats/zipdoc.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -168,7 +169,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const missing = again.value.findings.filter(
     (f) => f.key.startsWith('Missing'));
   const noImage = missing.length > 0 || damage.some((d) =>
-    /no movi|no merged image|no pixel|no icon|no COMM|no SSND|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no audio data|no rtf document|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
+    /no movi|no merged image|no pixel|no icon|no COMM|no SSND|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no audio data|no rtf document|no document part|no opf|no content\.xml|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -602,6 +603,17 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // Info/generator/userprops/revtbl/rsid/template/datastore
     // groups + inline rsids cut, body bytes verbatim.
     const plan = planRtfScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'docx' || p.format === 'xlsx' || p.format === 'pptx'
+      || p.format === 'epub' || p.format === 'odt' || p.format === 'ods'
+      || p.format === 'odp') {
+    // Zip rebuilt, kept entries' compressed bytes verbatim,
+    // props emptied, comments/customXml/embeddings dropped,
+    // author/date/rsid attrs out of the body xml.
+    const plan = planZipDocScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

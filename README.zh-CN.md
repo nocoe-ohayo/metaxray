@@ -25,7 +25,8 @@ https://nocoe-ohayo.github.io/metaxray/?demo=1
 （?demo=ai、?demo=rtf、?demo=all 批量版，同一个意思）
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
+pptx epub odt ods odp。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -129,7 +130,16 @@ filetbl 路径、datastore 自定义 xml、带作者名的批注组。
 全切，其余逐字节不变。不认识的 destination 留着，有些
 是形状。超链接 url 留着，看得见的结构。括号不配平、
 bin 撒谎：scrub 说不。
-443 个测试。测得多是因为解析器有 bug = 泄漏还在。
+docx/xlsx/pptx/epub/odt/ods/odp：办公文档就是带日记的 zip。
+docProps（作者/公司/经理/模板路径/编辑分钟数）、批注+人员、
+customXml、嵌入对象、打印机设置、外部链接、第一页缩略图、
+settings 里的 rsid+附加模板、正文 xml 里散落的修订作者/日期
++rsid 属性、epub 的作者/出版社/标识符、odf 的 meta+批注+
+修订记录。还有 zip 本身：条目时间戳、extra 字段、注释。
+清洗重建 zip，保留条目的压缩字节逐字节不变，元数据部件清空
+或删掉并清理引用，正文不变。普通 .zip 我不认，只认能叫出
+名字的文档。加密/crc 说谎/中央目录和本地头对不上：拒绝清洗。
+455 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

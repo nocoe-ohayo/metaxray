@@ -1,0 +1,82 @@
+# metaxray
+
+[English](README.md) | 简体中文
+
+你的照片在告密。
+
+GPS 在里面。序列号在里面。你裁掉的缩略图，还在里面。
+有时候更离谱：有人把 GitHub token 粘进注释忘了删，
+或者 API key 躺在 PNG 里存的 AI 提示词里。谁下载了文件
+谁就能读。元数据就这德行。
+
+这个东西负责把它们找出来、切掉。不上传，在你的标签页
+或者终端里跑。
+
+```sh
+npx metaxray photo.jpg
+# 想留着用：npm install -g metaxray
+```
+
+也可以直接打开这个点示例。假 GPS + 假 token，看它被抓：
+https://nocoe-ohayo.github.io/metaxray/?demo=1
+
+jpeg png webp heic avif gif tiff svg mp4 mov mp3。行，全齐了。
+svg：metadata/title/desc/注释切掉，脚本和图本身留着。
+mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
+chunk 偏移不动，视频照样能播。
+mp3：id3v2 头 + id3v1 尾整段切。标题/歌手/注释/歌词/封面，
+还有没人看的 priv/ufid 帧。token 藏注释里跟照片一个待遇。
+音频帧逐字节不变，照样能听。xing/lame 头那一帧得留着，
+它能报出你用的编码器。切它就得动音频，所以我只警告。
+286 个测试。测得多是因为解析器有 bug = 泄漏还在。
+
+![demo](docs/demo.gif)
+
+新加的：它还抓藏在元数据里的密钥。github/aws/openai/
+anthropic/google/slack/stripe 的 key、私钥、jwt、url 里
+的密码、注释里有人打的 `password=`、卡号、邮箱。报告里
+只显示打码版，比如 `ghp_...(40 chars)`，报告本身里也会把
+原文 scrub 掉。截图发报告、把 json 粘进 issue，不会把刚
+找到的 token 再泄一遍。要是真在里面：先 rotate，再 scrub。
+光 scrub 不等于没发过。
+
+模式 A：只切元数据字节，像素不变。
+模式 B：整张图重编码。慢一点，有时候需要。
+
+c2pa / AI 信息我默认留着。想删就勾选框，`--strip-provenance`
+也行。小心：token 要是藏在 AI 提示词里，留 provenance 就
+等于留 token。它会警告你，但还是。看警告啊 bro。
+
+分数很简单。high = 35，medium = 15，low = 5，上限 100。
+GPS 是 high，这不用说。token 也是 high，更不用说。
+
+一件事。复查用的是同一个解析器。所以 0/100 不是无敌。
+重要的照片，用 exiftool 再查一遍。别怪我。
+
+## 跑起来
+
+```sh
+npm install
+npm run dev
+npm test
+npm run single     # 单个 html 文件，离线能用
+```
+
+网页版也是个 pwa。打开一次、装上，之后离线能用。
+没账号，不往外打电话。
+
+批量处理一堆文件，导出一个 zip。scrub 好的文件 + 报告
+都在里面。zip 也是在你的标签页里打包的。还是不上传。
+
+cli：
+
+```sh
+npx metaxray --json assets/
+npx metaxray --scrub --out-dir clean/ *.jpg
+```
+
+exit 1 = 找到坏东西了。exit 2 = 文件坏了或者你打错了。
+所以对，CI 能因为一张截图里有 token 就把构建挂了。
+这正是目的。
+
+没运行时依赖。50MB 上限。再大就不行。

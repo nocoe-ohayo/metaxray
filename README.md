@@ -1,5 +1,7 @@
 # metaxray
 
+English | [简体中文](README.zh-CN.md)
+
 your photo is snitching on you.
 
 gps inside. serial number inside. thumbnail you cropped out,

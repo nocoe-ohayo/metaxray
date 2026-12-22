@@ -14,7 +14,7 @@ export const err = (code: AuditError['code'], message: string, offset?: number):
 export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'gif' | 'tiff'
   | 'svg' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'ogg' | 'mkv' | 'webm' | 'pdf' | 'avi' | 'psd' | 'bmp' | 'ico' | 'tga' | 'aiff' | 'midi' | 'pnm' | 'au' | 'rtf'
   | 'docx' | 'xlsx' | 'pptx' | 'epub' | 'odt' | 'ods' | 'odp' | 'exr'
-  | 'wma' | 'wmv' | 'asf';
+  | 'wma' | 'wmv' | 'asf' | 'hdr';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
@@ -203,12 +203,13 @@ export const formatLabel = (f: Format): string =>
   : f === 'svg' ? 'SVG' : f === 'mp4' ? 'MP4' : f === 'mov' ? 'MOV'
   : f === 'docx' ? 'DOCX' : f === 'xlsx' ? 'XLSX' : f === 'pptx' ? 'PPTX'
   : f === 'epub' ? 'EPUB' : f === 'odt' ? 'ODT' : f === 'ods' ? 'ODS' : f === 'odp' ? 'ODP'
-  : f === 'wma' ? 'WMA' : f === 'wmv' ? 'WMV' : f === 'asf' ? 'ASF'
+  : f === 'hdr' ? 'HDR' : f === 'wma' ? 'WMA' : f === 'wmv' ? 'WMV' : f === 'asf' ? 'ASF'
   : f === 'exr' ? 'EXR' : f === 'mp3' ? 'MP3' : f === 'flac' ? 'FLAC' : f === 'wav' ? 'WAV'
   : f === 'ogg' ? 'OGG' : f === 'mkv' ? 'MKV' : f === 'webm' ? 'WebM'
   : f === 'pdf' ? 'PDF' : f === 'avi' ? 'AVI' : f === 'psd' ? 'PSD' : f === 'bmp' ? 'BMP' : f === 'ico' ? 'ICO' : f === 'tga' ? 'TGA' : f === 'aiff' ? 'AIFF' : f === 'midi' ? 'MIDI' : f === 'pnm' ? 'PNM' : f === 'au' ? 'AU' : f === 'rtf' ? 'RTF' : 'HEIC';
 export const formatMime = (f: Format): string =>
-  f === 'svg' ? 'image/svg+xml' : f === 'wma' ? 'audio/x-ms-wma'
+  f === 'svg' ? 'image/svg+xml' : f === 'hdr' ? 'image/vnd.radiance'
+  : f === 'wma' ? 'audio/x-ms-wma'
   : f === 'wmv' ? 'video/x-ms-wmv' : f === 'asf' ? 'video/x-ms-asf'
   : f === 'exr' ? 'image/x-exr' : f === 'mp4' ? 'video/mp4'
   : f === 'mov' ? 'video/quicktime' : f === 'mp3' ? 'audio/mpeg' : f === 'flac' ? 'audio/flac'

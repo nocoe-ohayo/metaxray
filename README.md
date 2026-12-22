@@ -45,7 +45,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr wma wmv asf. ok all of them
+pptx epub odt ods odp exr wma wmv asf hdr. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -213,7 +213,19 @@ included, sorry. aspectratio entries stay, thats rendering.
 data packets are not scanned, payload-level script commands
 can still be in there, warned. encrypted: audit yes,
 scrub no.
-472 tests. i test a lot because parser bug = leak still there.
+hdr: radiance header is plain text and the tools write
+their command history into it as comments. paths, usernames,
+whole pipeline. SOFTWARE= names the writer, unknown
+KEY=value lines ride along unseen. scrub keeps the rendering
+lines (FORMAT, EXPOSURE, COLORCORR, PIXASPECT, PRIMARIES,
+GAMMA, numbers validated), drops comments/software/unknown
+vars, validates every scanline (rle packets must sum to the
+line length, flat lines too) so trailing junk after the
+last scanline gets found and cut. pixels byte for byte.
+flat data with a 1,1,1,count pixel: old-style rle and a
+near-black pixel look identical, scrub says no instead of
+guessing where the image ends.
+479 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

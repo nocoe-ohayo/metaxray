@@ -28,6 +28,7 @@ import { planRtfScrub } from '../audit/formats/rtf.js';
 import { planZipDocScrub } from '../audit/formats/zipdoc.js';
 import { planExrScrub } from '../audit/formats/exr.js';
 import { planAsfScrub } from '../audit/formats/asf.js';
+import { planHdrScrub } from '../audit/formats/hdr.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -633,6 +634,14 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // Metadata objects become same-length Padding + zeroed
     // payloads in place; packets/index offsets never move.
     const plan = planAsfScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'hdr') {
+    // Rendering header lines stay, comments/software/unknown
+    // vars drop, pixel scanlines verbatim, trailing cut.
+    const plan = planHdrScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

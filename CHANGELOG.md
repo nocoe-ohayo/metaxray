@@ -1,5 +1,26 @@
 # changelog
 
+## 1.23.0
+
+- hdr now (.hdr/.pic, radiance rgbe/xyze). header comments
+  (radiance tools write command history there: paths,
+  usernames), SOFTWARE=, unknown KEY=value lines, free-text
+  header lines, trailing bytes after the last scanline.
+  secret scan on all of it, token in a comment caught.
+- scrub keeps validated rendering lines verbatim (FORMAT,
+  EXPOSURE, COLORCORR, PIXASPECT, PRIMARIES, GAMMA), drops
+  the rest, copies pixel scanlines byte for byte. every
+  scanline is validated first (rle packets sum to the line
+  length, flat lines in full, column-major resolutions too)
+  so the trailing cut lands exactly at the image end.
+  flat data containing a 1,1,1,count pixel (old-style rle
+  vs near-black, indistinguishable), rle counts lying,
+  truncated scanlines, unknown/duplicate FORMAT: scrub
+  refuses. invalid rendering values are dropped, not kept.
+- verified with real ffmpeg hdr (64x48 rle + 4x2 flat,
+  software/comment injected): scrubbed to 0, framemd5 of
+  decoded pixels identical. 479 tests now.
+
 ## 1.22.0
 
 - wma/wmv/asf now. header objects: content description,

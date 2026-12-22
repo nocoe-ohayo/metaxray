@@ -44,7 +44,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr wma wmv asf。行，全齐了。这次是真的。大概。
+pptx epub odt ods odp exr wma wmv asf hdr。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -181,7 +181,17 @@ metadata 对象、stream name、language list、file-id guid
 一起，抱歉。aspectratio 条目留着，那是渲染。data
 packet 不扫描，payload 里的 script command 可能还在，
 会警告。加密的：能查，不能洗。
-472 个测试。测得多是因为解析器有 bug = 泄漏还在。
+hdr：radiance 的 header 是纯文本，工具还会把命令历史
+写成注释塞进去。路径、用户名、整条管线。SOFTWARE= 报
+写入器，不认识的 KEY=value 行没人看就这么混过去。清洗
+留渲染行（FORMAT、EXPOSURE、COLORCORR、PIXASPECT、
+PRIMARIES、GAMMA，数字验过），注释/software/未知变量
+全丢，每条 scanline 都验（rle 包计数必须凑满行长，flat
+也一样），所以最后一条 scanline 后面的尾巴垃圾能找出来
+切掉。像素逐字节不变。flat 数据里有 1,1,1,count 像素：
+老式 rle 和近黑像素长得一模一样，scrub 说不，不猜图像
+在哪结束。
+479 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

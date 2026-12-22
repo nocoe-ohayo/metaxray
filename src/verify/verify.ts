@@ -78,6 +78,9 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('OPF')) out.push('EPUB: no opf');
   } else if (p.format === 'odt' || p.format === 'ods' || p.format === 'odp') {
     if (!kinds.has('CONTENT')) out.push(`${p.format.toUpperCase()}: no content.xml`);
+  } else if (p.format === 'hdr') {
+    if (!kinds.has('PIXELS')) out.push('HDR: no pixel data');
+    if (!kinds.has('RESOLUTION')) out.push('HDR: no resolution line');
   } else if (p.format === 'wma' || p.format === 'wmv' || p.format === 'asf') {
     if (!kinds.has('HEADER')) out.push('ASF: no header');
     if (!kinds.has('DATA')) out.push('ASF: no data packets');
@@ -113,7 +116,7 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('meta') && !kinds.has('moov')) out.push('ISO-BMFF: no meta/moov');
   }
   if ((p.format === 'jpeg' || p.format === 'png' || p.format === 'webp'
-      || p.format === 'gif' || p.format === 'tiff' || p.format === 'exr' || p.format === 'psd' || p.format === 'bmp' || p.format === 'ico' || p.format === 'tga' || p.format === 'pnm')
+      || p.format === 'gif' || p.format === 'tiff' || p.format === 'exr' || p.format === 'hdr' || p.format === 'psd' || p.format === 'bmp' || p.format === 'ico' || p.format === 'tga' || p.format === 'pnm')
       && (!p.dimensions || p.dimensions.width <= 0 || p.dimensions.height <= 0)) {
     out.push('no valid dimensions');
   }

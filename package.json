@@ -1,6 +1,6 @@
 {
   "name": "metaxray",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "check what your photos leak (gps, tokens hiding in metadata, etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
@@ -58,7 +58,9 @@
     "ico",
     "favicon",
     "tga",
-    "targa"
+    "targa",
+    "aiff",
+    "aifc"
   ],
   "type": "module",
   "bin": {

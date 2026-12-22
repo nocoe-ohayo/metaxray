@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga aiff。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -85,7 +85,14 @@ area 才是泄漏点：作者、四行注释、日期、job 名、软件加版
 素逐字节，那些全丢，extension 里的 gamma 也一起没（会警
 告）。truecolor 文件里没人用的调色板是藏东西的槽，丢。
 rle 计数撒谎、或者 extension 偏移指进像素里：scrub 说不。
-396 个测试。测得多是因为解析器有 bug = 泄漏还在。
+aiff/aifc：wav 的大端表亲。name/auth/copyright/anno 文字、
+带时间戳的 comt 注释、appl blob、塞在 chunk 里的 id3、不
+认识的 chunk，全切。ssnd offset 前面那段 gap 是藏东西的
+槽，超过 comm 帧数的音频尾巴也是，都切（压缩 aifc 的音
+频整段留，长度推不出来）。marker 名字清空但 marker 本身
+留着，inst 的 loop 还指着它们。midi chunk 是演奏数据，原
+样留、不扫描，明说。音频字节逐字节不变。
+404 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

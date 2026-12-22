@@ -23,8 +23,8 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga. ok all of them now. really
-this time. probably.
+mkv webm pdf avi psd bmp ico tga aiff. ok all of them now.
+really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -102,7 +102,15 @@ colormap + pixels verbatim, all that stuff dropped, gamma in
 the extension goes too (warned). unused colormap on a
 truecolor file is a stash slot, dropped. rle count lying or
 extension offset pointing into the pixels: scrub says no.
-396 tests. i test a lot because parser bug = leak still there.
+aiff/aifc: wav's big-endian cousin. name/auth/copyright/anno
+text, comt comments with timestamps, appl blobs, id3 stuffed
+in a chunk, unknown chunks, all cut. ssnd offset gap before
+the audio is a stash slot, audio past comm's frame count too,
+both cut (compressed aifc audio kept whole, cant derive its
+length). marker names emptied but markers stay, inst loops
+point at them. midi chunk is performance data, kept as-is,
+not scanned, saying it out loud. audio bytes verbatim.
+404 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

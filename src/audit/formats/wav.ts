@@ -414,12 +414,16 @@ function parseCart(b: Uint8Array, c: Chunk, sink: Sink): void {
   }
 }
 
-// Minimal ID3v2 text-frame read for an 'ID3 ' chunk inside WAV.
-// The whole chunk drops on scrub either way; this is so the audit
-// can name what was in there (and the secret scan sees the text).
-function parseId3Chunk(b: Uint8Array, c: Chunk, sink: Sink): void {
-  const o = c.offset + 8;
-  const data = b.subarray(o, o + c.size);
+// Minimal ID3v2 text-frame read for an 'ID3 ' chunk inside WAV
+// (or AIFF, same trick). The whole chunk drops on scrub either
+// way; this is so the audit can name what was in there (and the
+// secret scan sees the text).
+export function id3ChunkTags(
+  b: Uint8Array, o: number, size: number,
+  sink: ReturnType<typeof newTagSink>, where: string,
+): void {
+  const c = { offset: o - 8, size };
+  const data = b.subarray(o, o + size);
   let tagged = 0;
   if (c.size >= 10 && asciiAt(data, 0, 3) === 'ID3') {
     const major = data[3]!;
@@ -468,7 +472,7 @@ function parseId3Chunk(b: Uint8Array, c: Chunk, sink: Sink): void {
     }
   }
   if (tagged === 0) {
-    addTag(sink, { key: 'EmbeddedObject', value: `ID3 tag inside WAV, ${c.size} bytes`,
+    addTag(sink, { key: 'EmbeddedObject', value: `ID3 tag inside ${where}, ${c.size} bytes`,
       offset: c.offset, length: 8 + c.size });
   }
 }
@@ -641,7 +645,7 @@ export function parseWav(b: Uint8Array): Result<ParsedMedia> {
       case 'bext': parseBext(b, c, w.bigEndian, sink, warnings); break;
       case 'iXML': case 'axml': parseXmlChunk(b, c, sink); break;
       case 'Cart': parseCart(b, c, sink); break;
-      case 'ID3 ': case 'id3 ': parseId3Chunk(b, c, sink); break;
+      case 'ID3 ': case 'id3 ': id3ChunkTags(b, c.offset + 8, c.size, sink, 'WAV'); break;
       case '_PMX': case 'XMP ': case 'xml ':
         addTag(sink, { key: 'XMP', value: bytesPreview(data, 200),
           offset: c.offset, length: 8 + c.size });

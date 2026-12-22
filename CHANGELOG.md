@@ -1,5 +1,22 @@
 # changelog
 
+## 1.13.0
+
+- aiff/aifc now. name/auth/(c)/anno text, comt comments with
+  timestamps, appl blobs, aesd, id3-in-a-chunk (frames named,
+  shared reader with wav), unknown + duplicate chunks,
+  trailing bytes. secret scan runs on all of it.
+- ssnd offset gap and audio past comm's frame count are stash
+  slots, cut; compressed aifc audio kept whole (length cant
+  be derived), unknown codec named and warned, not hidden.
+  marker names emptied, markers kept for inst loops. midi
+  chunk kept as-is and said out loud.
+- scrub keeps fver/comm/inst/chan verbatim, audio byte for
+  byte. tested with a real ffmpeg aiff (title/comment+token),
+  framemd5 identical after, ffprobe tags gone. chunk overrun /
+  truncated audio / missing comm+ssnd: scrub refuses.
+  404 tests now.
+
 ## 1.12.0
 
 - tga now. no magic bytes: claimed only with the v2 footer

@@ -40,7 +40,7 @@ const tagValue = (r: AuditReport, ...keys: string[]): string | undefined =>
 export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
   const noun = r.format === 'mp4' || r.format === 'mov' ? 'video'
-    : r.format === 'mp3' || r.format === 'flac' ? 'audio file'
+    : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' ? 'audio file'
     : r.format === 'svg' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];
@@ -162,7 +162,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
     headline = 'Nothing risky found — this file looks clean to share.';
   } else if (high > 0) {
     verdict = 'danger';
-    headline = r.format === 'mp3' || r.format === 'flac'
+    headline = r.format === 'mp3' || r.format === 'flac' || r.format === 'wav'
       ? 'Don’t share this yet — it gives away more than the song.'
       : 'Don’t share this yet — it gives away more than the picture.';
   } else if (nonProvenance.length === 0) {

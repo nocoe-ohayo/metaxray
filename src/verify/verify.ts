@@ -52,6 +52,9 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('STRIP') && !kinds.has('TILE')) out.push('TIFF: no strip/tile data');
   } else if (p.format === 'svg') {
     if (!kinds.has('SVG')) out.push('SVG: no svg root');
+  } else if (p.format === 'wav') {
+    if (!kinds.has('fmt')) out.push('WAV: no fmt chunk');
+    if (!kinds.has('data') && !kinds.has('wavl')) out.push('WAV: no data chunk');
   } else if (p.format === 'mp3' || p.format === 'flac') {
     if (!kinds.has('AUDIO')) out.push(`${p.format.toUpperCase()}: no audio frames`);
   } else if (p.format === 'mp4' || p.format === 'mov') {

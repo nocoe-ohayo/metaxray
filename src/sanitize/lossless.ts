@@ -11,6 +11,7 @@ import { rebuildTiff } from '../audit/formats/tiff.js';
 import { planMp4Scrub } from '../audit/formats/mp4.js';
 import { planMp3Scrub } from '../audit/formats/mp3.js';
 import { planFlacScrub } from '../audit/formats/flac.js';
+import { planWavScrub } from '../audit/formats/wav.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -154,7 +155,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const missing = again.value.findings.filter(
     (f) => f.key.startsWith('Missing'));
   const noImage = missing.length > 0 || damage.some((d) =>
-    /no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames/.test(d));
+    /no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no fmt chunk|no data chunk/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -480,6 +481,14 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
   }
   if (p.format === 'flac') {
     const plan = planFlacScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'wav') {
+    // Keep fmt/fact/data payload bytes verbatim, drop LIST/bext/
+    // iXML/axml/ID3/unknown chunks, rewrite the RIFF size (see wav.ts).
+    const plan = planWavScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

@@ -1,5 +1,31 @@
 # changelog
 
+## 1.5.0
+
+- wav now. list info, bext (originator/umid/origination date +
+  timeReference/coding history), ixml/axml (project/scene/take/
+  file uid, gps if the recorder wrote it), id3-in-a-chunk, xmp
+  in _pmx, cart, cue labels in list adtl, peak timestamp, junk
+  padding that is not zeros, unknown chunks. secret scan runs on
+  all of it, same masked report.
+- scrub keeps fmt/fact/data payload bytes exactly, drops the
+  rest, rewrites the riff size, zeroes odd-chunk pad bytes.
+  tested with real ffmpeg files (bext + list info), decoded pcm
+  hash identical after.
+- rf64/bw64 stay rf64/bw64: ds64 riff/data sizes recomputed,
+  sample count kept, table entries for dropped chunks removed.
+  rifx big-endian works too. wavl audio subchunks survive,
+  anything else hiding in wavl drops.
+- lying data size / unfinalized placeholder size: scrub refuses
+  instead of guessing where the audio ends and calling it clean.
+  duplicate fmt/data drop, first one wins. 314 tests now.
+
+## 1.4.0
+
+- flac now. vorbis comments + cover art + application/cuesheet
+  blocks cut, streaminfo/seektable/audio frames byte for byte.
+  non-zero padding reported as a stash.
+
 ## 1.3.0
 
 - mp3 now. id3v2 (2.2/2.3/2.4) frames audited: title/artist/

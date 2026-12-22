@@ -20,7 +20,7 @@ npx metaxray photo.jpg
 也可以直接打开这个点示例。假 GPS + 假 token，看它被抓：
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
-jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac。行，全齐了。
+jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav。行，全齐了。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -31,7 +31,13 @@ mp3：id3v2 头 + id3v1 尾整段切。标题/歌手/注释/歌词/封面，
 flac：vorbis 注释、封面、application/cuesheet 块切掉，
 streaminfo/seektable/音频帧逐字节留着。padding 本该全是零，
 里面藏了东西我也会报。
-293 个测试。测得多是因为解析器有 bug = 泄漏还在。
+wav：list info、bext（录音机写的 originator/umid/日期）、
+ixml/axml（project/scene/take，有时候还有 gps）、塞在 chunk
+里的 id3、cart、cue 标签、不认识的 chunk，全切。fmt+data
+字节不变，照样能听。rf64 还是 rf64，ds64 尺寸会修好。
+data 尺寸撒谎、或者录音没 finalize 留了个占位尺寸：scrub
+直接说不，不猜音频在哪结束。先把文件 finalize 了 bro。
+314 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

@@ -1,5 +1,27 @@
 # changelog
 
+## 1.8.0
+
+- pdf now. info dict (author/creator/producer/dates/keywords +
+  custom keys like PTEX.Fullbanner), xmp packet (creator/tool,
+  gps counts as gps), embedded files, document javascript +
+  openaction/aa scripts, annotation text/author/dates, filled
+  form values and the xfa xml copy, page thumbnails, pieceinfo,
+  trailer /ID, comments, junk after %%EOF. secret scan runs on
+  all of it, attachment data included.
+- incremental saves get called out: superseded object copies are
+  still in the file, deleted text included. scrub rebuilds with
+  live objects only (xref chain, newest wins; object streams and
+  xref streams unpacked, png predictors too), metadata carriers
+  dropped, annotation/form values + their appearance streams cut,
+  fresh xref + trailer with no info and no id. content streams
+  byte for byte. outlines/link uris kept, visible structure.
+- encrypted or signed: audit yes, scrub refuses (cant decrypt,
+  wont silently void a signature). broken xref / lying stream
+  length: audit falls back to scanning objects, scrub refuses.
+  tested with real matplotlib, libreoffice, pdftex and chromium
+  pdfs, pdftotext identical after, pdfinfo clean. 359 tests now.
+
 ## 1.7.0
 
 - mkv/webm now. title, muxing/writing app, dateutc, segment

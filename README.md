@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm. ok all of them now. really this time. probably.
+mkv webm pdf. ok all of them now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -57,7 +57,19 @@ never move and cluster bytes dont change. still plays, seeking
 still works. chapters go too, names are metadata, sorry.
 size lying into its siblings, or garbage inside a cluster where
 stash and frames look the same: scrub says no instead of guessing.
-349 tests. i test a lot because parser bug = leak still there.
+pdf: author/creator/producer/dates, xmp packet (gps in there
+counts), embedded files, document javascript, comment
+annotations with your name on them, filled form values + the xfa
+xml copy of them, page thumbnails, trailer id. and the classic:
+incremental saves. edit, save, old version of everything you
+changed is still in the file. deleted text included. scrub
+rebuilds with live objects only, so old revisions are just gone.
+content streams byte for byte, page text same, outlines and link
+uris stay (visible structure, not metadata). encrypted or signed:
+audit yes, scrub no. i cant decrypt it and im not silently
+voiding your signature bro. broken xref / lying stream length:
+scrub says no instead of guessing which objects are live.
+359 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

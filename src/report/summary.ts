@@ -42,6 +42,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
   const noun = r.format === 'mp4' || r.format === 'mov'
     || r.format === 'mkv' || r.format === 'webm' ? 'video'
     : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' ? 'audio file'
+    : r.format === 'pdf' ? 'document'
     : r.format === 'svg' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];
@@ -165,7 +166,9 @@ export function summarizeReport(r: AuditReport): PlainSummary {
     verdict = 'danger';
     headline = r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg'
       ? 'Don’t share this yet — it gives away more than the song.'
-      : 'Don’t share this yet — it gives away more than the picture.';
+      : r.format === 'pdf'
+        ? 'Don’t share this yet — it gives away more than the document.'
+        : 'Don’t share this yet — it gives away more than the picture.';
   } else if (nonProvenance.length === 0) {
     verdict = 'choice';
     headline = 'No leaks — but this file carries proof of where it came from. You decide whether that stays.';

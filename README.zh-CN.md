@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm。行，全齐了。这次是真的。大概。
+mkv webm pdf。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -50,7 +50,16 @@ seekhead 的偏移不动，cluster 字节不变。照样能播，拖进度条
 也没事。章节一起没，名字也是元数据，抱歉。
 尺寸撒谎串到兄弟元素、或者 cluster 里有垃圾分不清是藏的东西
 还是帧：scrub 直接说不，不猜。
-349 个测试。测得多是因为解析器有 bug = 泄漏还在。
+pdf：author/creator/producer/日期、xmp 包（里面有 gps 也算）、
+嵌入附件、文档 javascript、带你名字的批注、填好的表单值 +
+xfa xml 里那份副本、页面缩略图、trailer id。还有经典款：
+增量保存。改完保存，你改过的东西旧版本全还在文件里，删掉的
+文字也在。scrub 只用活对象重建，旧版本直接没。内容流逐字节
+不变，页面文字一样，目录和链接 uri 留着（那是看得见的结构，
+不是元数据）。加密或者签了名的：能查，不能洗。我解不开密，
+也不会一声不吭把你签名作废 bro。xref 坏了 / stream 长度撒谎：
+scrub 直接说不，不猜哪些对象是活的。
+359 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

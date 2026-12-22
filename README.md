@@ -18,9 +18,12 @@ npx metaxray photo.jpg
 # or keep it:  npm install -g metaxray
 ```
 
-or just open this and click the sample. fake gps + fake token,
-watch it get caught.
+or just open this and click a sample. photo with fake gps +
+fake token, ai png with the prompt still in it, c2pa jpeg,
+gif with gps in the xmp, rtf with author/company/token.
+made in your tab, watch them get caught then scrubbed.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
+(?demo=ai, ?demo=rtf, ?demo=all for the batch, same idea)
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf. ok all of them
@@ -149,7 +152,7 @@ annotation groups with author names. all cut, rest byte
 for byte. unknown destinations stay, some are shapes.
 hyperlink urls stay, visible structure. unbalanced braces
 or bin lying: scrub says no.
-434 tests. i test a lot because parser bug = leak still there.
+443 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

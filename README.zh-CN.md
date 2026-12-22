@@ -17,8 +17,12 @@ npx metaxray photo.jpg
 # 想留着用：npm install -g metaxray
 ```
 
-也可以直接打开这个点示例。假 GPS + 假 token，看它被抓：
+也可以直接打开这个点示例。带假 GPS + 假 token 的照片、
+prompt 还在里面的 AI png、c2pa jpeg、GPS 藏在 xmp 里的
+gif、带作者/公司/token 的 rtf。都在你标签页里现做，
+看它们被抓再被清掉：
 https://nocoe-ohayo.github.io/metaxray/?demo=1
+（?demo=ai、?demo=rtf、?demo=all 批量版，同一个意思）
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf。行，全齐了。这次是真的。大概。
@@ -125,7 +129,7 @@ filetbl 路径、datastore 自定义 xml、带作者名的批注组。
 全切，其余逐字节不变。不认识的 destination 留着，有些
 是形状。超链接 url 留着，看得见的结构。括号不配平、
 bin 撒谎：scrub 说不。
-434 个测试。测得多是因为解析器有 bug = 泄漏还在。
+443 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

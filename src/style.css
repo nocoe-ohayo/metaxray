@@ -25,3 +25,4 @@ pre { background:var(--panel); padding:12px; overflow:auto; border-radius:8px; f
 .summary ul { margin:8px 0; padding-left:20px; }
 .summary .preview { display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; margin:10px 0 2px; }
 .summary .preview dt { color:var(--muted); } .summary .preview dd { margin:0; word-break:break-all; }
+#samples { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }

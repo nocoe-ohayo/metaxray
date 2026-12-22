@@ -595,3 +595,37 @@ export function syntheticTiff(): Uint8Array {
     ],
   }]);
 }
+
+/** RTF carrying the usual diary: author/company/dates/generator/
+ *  rsids + a fake token in the comment field. Body is innocent. */
+export function syntheticRtf(): Uint8Array {
+  return enc(
+    '{\\rtf1\\ansi{\\*\\generator FakeWord 16.0}'
+    + '{\\info{\\title my diary}{\\author Fake Author}'
+    + '{\\company Fake Inc}{\\operator Fake Author}'
+    + `{\\comment note to self, token is ghp_${'x'.repeat(36)}}`
+    + '{\\creatim\\yr2026\\mo12\\dy22\\hr5\\min0}{\\edmins42}}'
+    + '{\\*\\rsidtbl \\rsid123 \\rsid456}'
+    + '\\f0\\fs24 hello world, this part is just the document.\\par}');
+}
+
+export interface DemoSample {
+  id: string;
+  /** filename shown in the report, like a real drop would have */
+  name: string;
+  /** button label: what leak this one shows off */
+  label: string;
+  build: () => Uint8Array;
+}
+
+/** One-click demo gallery. Every sample is built in the tab from
+ *  fake data (fake gps, fake token, fake author), nothing is
+ *  fetched and nothing is uploaded. ?demo=<id> deep-links one,
+ *  ?demo=all runs the whole set as a batch. */
+export const DEMO_SAMPLES: DemoSample[] = [
+  { id: 'photo', name: 'fake-photo.jpg', label: 'photo: gps + token in comment', build: syntheticSample },
+  { id: 'ai', name: 'fake-ai.png', label: 'ai png: prompt + seed + author', build: syntheticPngAi },
+  { id: 'c2pa', name: 'fake-c2pa.jpg', label: 'c2pa jpeg: provenance + comment', build: syntheticJpegC2pa },
+  { id: 'gif', name: 'fake.gif', label: 'gif: gps hiding in xmp', build: syntheticGif },
+  { id: 'rtf', name: 'fake-doc.rtf', label: 'rtf: author/company/token/rsid', build: syntheticRtf },
+];

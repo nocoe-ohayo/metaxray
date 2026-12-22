@@ -2,7 +2,7 @@ import { audit } from './audit/index.js';
 import { sanitizeLossless } from './sanitize/lossless.js';
 import { sanitizeTranscode } from './sanitize/transcode.js';
 import { verify } from './verify/verify.js';
-import { syntheticSample } from './fixtures/synthetic.js';
+import { DEMO_SAMPLES } from './fixtures/synthetic.js';
 import { processBatch, type BatchInput, type BatchResult } from './batch/batch.js';
 import { buildBatchZip } from './batch/zip.js';
 import { renderHtmlReport, renderBatchHtmlReport, escHtml } from './report/html.js';
@@ -112,6 +112,10 @@ async function ingestFiles(files: File[]): Promise<void> {
   }
   const loaded = await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
   if (gen !== generation) return;
+  ingestBatch(loaded);
+}
+
+function ingestBatch(loaded: BatchInput[]): void {
   clearState();
   batchInputs = loaded;
   $('controls').hidden = false;
@@ -120,13 +124,40 @@ async function ingestFiles(files: File[]): Promise<void> {
   ($('export-html') as HTMLButtonElement).disabled = true;
   ($('export-card') as HTMLButtonElement).disabled = true;
   ($('export-zip') as HTMLButtonElement).disabled = true;
-  $('results').innerHTML = `<p>${files.length} files queued for batch. Batch is Mode A lossless only (Mode B re-encode is single-file). Hit Sanitize &amp; re-audit.</p>`
+  $('results').innerHTML = `<p>${loaded.length} files queued for batch. Batch is Mode A lossless only (Mode B re-encode is single-file). Hit Sanitize &amp; re-audit.</p>`
     + `<table><tr><th>File</th><th>Bytes</th></tr>${batchInputs.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.bytes.byteLength}</td></tr>`).join('')}</table>`;
 }
 $('file').addEventListener('change', async (e) => {
   await ingestFiles([...((e.target as HTMLInputElement).files ?? [])]);
 });
-$('sample').addEventListener('click', () => void ingest(syntheticSample(), 'synthetic sample'));
+// Demo gallery: samples are built in this tab from fake data.
+// Clicking one runs the whole story (audit -> scrub -> re-audit),
+// same as a ?demo= link, so a visitor with no file handy still
+// sees findings appear and then get cleared.
+function runDemo(id: string): void {
+  if (id === 'all') {
+    generation++;
+    ingestBatch(DEMO_SAMPLES.map((d) => ({ name: d.name, bytes: d.build() })));
+    ($('sanitize') as HTMLButtonElement).click();
+    return;
+  }
+  const sample = DEMO_SAMPLES.find((d) => d.id === id) ?? DEMO_SAMPLES[0]!;
+  void ingest(sample.build(), sample.name).then(() => {
+    ($('sanitize') as HTMLButtonElement).click();
+  });
+}
+const samplesEl = $('samples');
+for (const d of DEMO_SAMPLES) {
+  const btn = document.createElement('button');
+  btn.textContent = d.label;
+  if (d.id === 'photo') btn.id = 'sample'; // e2e + capture script click this one
+  btn.addEventListener('click', () => runDemo(d.id));
+  samplesEl.append(btn);
+}
+const allBtn = document.createElement('button');
+allBtn.textContent = 'all of them (batch)';
+allBtn.addEventListener('click', () => runDemo('all'));
+samplesEl.append(allBtn);
 const drop = $('drop');
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -348,14 +379,11 @@ $('export-card').addEventListener('click', async () => {
   }
 });
 
-// One-click demo: ?demo=1 loads the synthetic sample and runs the full
-// audit -> scrub -> re-audit loop, so a shared link shows the whole story
+// One-click demo: ?demo=1 (photo), ?demo=ai|c2pa|gif|rtf, or
+// ?demo=all for the batch. A shared link shows the whole story
 // without the visitor needing a file of their own.
-if (new URLSearchParams(location.search).has('demo')) {
-  void ingest(syntheticSample(), 'synthetic sample').then(() => {
-    ($('sanitize') as HTMLButtonElement).click();
-  });
-}
+const demoParam = new URLSearchParams(location.search).get('demo');
+if (demoParam !== null) runDemo(demoParam === '1' ? 'photo' : demoParam);
 
 // PWA: cache the app shell so it opens offline after the first visit.
 // Only on http(s) — the single-file build (file://) is already offline

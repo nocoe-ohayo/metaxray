@@ -1,5 +1,16 @@
 # changelog
 
+## 1.18.0
+
+- demo is a gallery now, not one sample. photo (fake gps +
+  fake token), ai png (prompt/seed/author), c2pa jpeg,
+  gif (gps in xmp), rtf (author/company/token/rsid), or
+  all of them as a batch. click one and it runs audit ->
+  scrub -> re-audit by itself. samples built in the tab,
+  nothing fetched, nothing uploaded.
+- ?demo=1 still works, plus ?demo=ai|c2pa|gif|rtf|all.
+  443 tests now.
+
 ## 1.17.0
 
 - rtf now. info fields (author/company/manager/operator/

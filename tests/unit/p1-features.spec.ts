@@ -5,7 +5,7 @@ import { sanitizeLossless } from '../../src/sanitize/lossless.js';
 import { summarizeReport } from '../../src/report/summary.js';
 import { renderHtmlReport } from '../../src/report/html.js';
 import { formatExtension, formatMime, formatLabel } from '../../src/types.js';
-import { runCli, parseArgs, type CliDeps } from '../../src/cli/cli.js';
+import { runCli, parseArgs, VERSION, type CliDeps } from '../../src/cli/cli.js';
 import {
   syntheticAvif, syntheticHeic, syntheticJpeg, syntheticPngAi,
   syntheticPngC2pa, syntheticJpegC2pa, buildJumbfManifest,
@@ -364,7 +364,7 @@ describe('P1-4 CLI', () => {
 
     const version = makeDeps({});
     expect(await runCli(['--version'], version.deps)).toBe(0);
-    expect(version.out()).toContain('metaxray 1.3.0');
+    expect(version.out()).toContain(`metaxray ${VERSION}`);
   });
 
   it('--max-score gates on the residual score', async () => {

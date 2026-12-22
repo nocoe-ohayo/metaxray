@@ -1,5 +1,22 @@
 # changelog
 
+## 1.17.0
+
+- rtf now. info fields (author/company/manager/operator/
+  title/dates/edit minutes/document id), generator,
+  userprops, revtbl reviewer names, rsidtbl + inline rsid
+  revision ids, template path, filetbl paths, datastore
+  custom xml, annotation groups, trailing bytes. secret
+  scan on all of it, hex-escaped token in author caught
+  via the decoded tag.
+- scrub cuts those groups + inline rsids, body byte for
+  byte. unknown destinations stay (some are shapes),
+  hyperlink urls stay (visible structure), body text not
+  scanned. unbalanced braces / \bin overrun: refuses.
+- verified with a real libreoffice rtf (generator/info/
+  userprops cut, converted back to text identical).
+  434 tests now.
+
 ## 1.16.0
 
 - au now. sun/next .au/.snd, annotation free-text field

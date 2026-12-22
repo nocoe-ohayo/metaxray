@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm au. ok all of them
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -139,7 +139,17 @@ data size unknown (streaming): kept unknown, but trailing
 bytes count as audio then, cant tell stash from sound,
 warned. unknown encoding kept whole, warned. offset lying:
 scrub says no.
-427 tests. i test a lot because parser bug = leak still there.
+rtf: word doc in a trench coat. body text is content, i
+dont scan it, dont touch it. header destinations are the
+diary: info (author/company/manager/dates/edit minutes),
+generator (app + version), userprops, revtbl reviewer
+names, rsidtbl + inline rsid revision ids, template path
+off your disk, filetbl paths, datastore custom xml,
+annotation groups with author names. all cut, rest byte
+for byte. unknown destinations stay, some are shapes.
+hyperlink urls stay, visible structure. unbalanced braces
+or bin lying: scrub says no.
+434 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

@@ -70,6 +70,8 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('HEADER')) out.push('PSD: no header');
   } else if (p.format === 'bmp') {
     if (!kinds.has('PIXELS')) out.push('BMP: no pixel data');
+  } else if (p.format === 'rtf') {
+    if (!kinds.has('DOCUMENT')) out.push('RTF: no rtf document');
   } else if (p.format === 'au') {
     if (!kinds.has('AUDIO')) out.push('AU: no audio data');
   } else if (p.format === 'pnm') {

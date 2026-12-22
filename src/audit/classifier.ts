@@ -12,7 +12,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // (EXIF GPS IFD, XMP GPS, GPS text/©xyz) into ONE aggregated finding
   // whose severity depends on whether real coordinates are present.
   { re: /(XxeDoctype|EntityDeclaration)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub removes the DOCTYPE; never open it in a parser that resolves external entities' },
-  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner|UUID|TrackUID|ISRC|DocumentID|AnnotID)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
+  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner|Company|RevisionId|UUID|TrackUID|ISRC|DocumentID|AnnotID)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
   { re: /(DateTime|CreateDate|ModifyDate|ModDate|OffsetTime|Creation|tIME|DateUTC|SmpteOffset)/i, ruleId: 'META-TIME-003', severity: 'MEDIUM', remediation: 'Strip metadata segments' },
   { re: /(Make|Model|Software|Lens|MakerNote|Firmware|VP8X-EXIF-flag|MuxingApp|WritingApp|^Creator$|^Producer$)/i, ruleId: 'META-DEV-004', severity: 'MEDIUM', remediation: 'Strip EXIF (either mode)' },
   { re: /(XMP|CreatorTool|DocumentID|InstanceID|History|XMLPacket|IPTC|PhotoshopIRB)/i, ruleId: 'META-XMP-005', severity: 'MEDIUM', remediation: 'Drop XMP packet/chunk' },

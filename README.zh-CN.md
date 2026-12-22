@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm au。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -116,7 +116,16 @@ au：sun/next 的音频，比 wav 还老。24 字节 header，后面
 保持未知，但那样尾巴字节算音频，分不清藏的东西和声音，
 会警告。不认识的 encoding 整段留、警告。offset 撒谎：
 scrub 说不。
-427 个测试。测得多是因为解析器有 bug = 泄漏还在。
+rtf：披着皮的 word 文档。正文是内容，我不扫描、不动。
+header 里那些 destination 才是日记：info（author/
+company/manager/日期/编辑分钟数）、generator（应用加
+版本号）、userprops、revtbl 里的审阅者名字、rsidtbl
+加正文里内嵌的 rsid 修订 id、你硬盘上的 template 路径、
+filetbl 路径、datastore 自定义 xml、带作者名的批注组。
+全切，其余逐字节不变。不认识的 destination 留着，有些
+是形状。超链接 url 留着，看得见的结构。括号不配平、
+bin 撒谎：scrub 说不。
+434 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

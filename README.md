@@ -1,32 +1,53 @@
 # metaxray
 
+your photo is snitching on you.
+
+gps inside. serial number inside. thumbnail you cropped out,
+still inside. and sometimes?? a github token somebody pasted
+into a comment and forgot. or an api key sitting in the ai
+prompt saved inside the png. anyone who downloads the file
+can read that stuff. thats just how metadata works.
+
+this thing finds it and cuts it out. no upload, runs in
+your tab or your terminal.
+
 ```sh
 npx metaxray photo.jpg
 # or keep it:  npm install -g metaxray
 ```
 
-or just open this. no upload.
+or just open this and click the sample. fake gps + fake token,
+watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
-
-your photo has gps inside. also serial number. also thumbnail
-you deleted?? still there bro. this thing find them and cut them.
 
 jpeg png webp heic avif gif tiff svg mp4 mov. ok all of them now.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
-252 tests. i test a lot because parser bug = leak still there.
+270 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
+
+new: it also hunts secrets hiding in metadata. github/aws/
+openai/anthropic/google/slack/stripe keys, private keys, jwts,
+passwords inside urls, `password=` somebody typed in a comment,
+card numbers, emails. report only shows masked version like
+`ghp_...(40 chars)` and it scrubs the raw thing out of the
+report itself too. screenshot the report, paste the json in an
+issue, you wont re-leak the token you just found. if its in
+there: rotate it first, then scrub. scrubbing alone doesnt
+unpublish it.
 
 mode a: cut metadata bytes only. pixels dont change.
 mode b: re-encode whole image. slower. sometimes need it.
 
 c2pa / ai info i keep it default. you want delete, tick the box.
-`--strip-provenance` also can.
+`--strip-provenance` also can. careful tho: if a token is hiding
+inside the ai prompt, keeping provenance keeps the token. it
+warns you, but still. read the warning bro.
 
 score is simple. high = 35, medium = 15, low = 5. cap 100.
-gps is high obviously.
+gps is high obviously. token is high too, obviously-er.
 
 one thing. re-check use same parser. so 0/100 is not god mode.
 important photo, use exiftool check again. dont blame me.
@@ -54,6 +75,7 @@ npx metaxray --scrub --out-dir clean/ *.jpg
 ```
 
 exit 1 = found something bad. exit 2 = file broken or you type wrong.
+so yes, ci can fail your build because a screenshot has a token in it.
+thats the point.
 
 no runtime deps. 50MB limit. bigger than that, no.
-

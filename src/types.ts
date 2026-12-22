@@ -17,7 +17,8 @@ export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
   | 'META-XMP-005' | 'META-THUMB-006' | 'META-ICC-007' | 'META-TRAIL-008' | 'META-TEXT-009'
-  | 'META-UNACCOUNTED-010' | 'META-C2PA-011' | 'META-AI-012';
+  | 'META-UNACCOUNTED-010' | 'META-C2PA-011' | 'META-AI-012'
+  | 'META-SECRET-013';
 
 export interface Segment {
   offset: number; length: number; kind: string; label: string;

@@ -1,7 +1,7 @@
 {
   "name": "metaxray",
-  "version": "1.1.0",
-  "description": "check what your photos leak (gps etc) and scrub it, runs in browser",
+  "version": "1.2.0",
+  "description": "check what your photos leak (gps, tokens hiding in metadata, etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
   "homepage": "https://github.com/nocoe-ohayo/metaxray",
@@ -35,7 +35,9 @@
     "svg",
     "mp4",
     "mov",
-    "zip"
+    "zip",
+    "secret-scanning",
+    "credentials"
   ],
   "type": "module",
   "bin": {

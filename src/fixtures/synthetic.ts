@@ -118,6 +118,29 @@ export function syntheticJpeg(): Uint8Array {
   ]);
 }
 
+/** Demo sample: syntheticJpeg plus a fake GitHub token somebody
+ *  pasted into the comment and forgot. Built by repeat() on purpose:
+ *  a literal token-shaped string in source trips secret scanners,
+ *  and this one is fake anyway. */
+export function syntheticSample(): Uint8Array {
+  const exif = concat([enc('Exif\0\0'), buildTiffExif()]);
+  const xmp = enc('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:Description xmp:CreatorTool="FakeEditor"/></x:xmpmeta>');
+  const sof = new Uint8Array([8, 0, 1, 0, 1, 1, 1, 0x11, 0]); // 1x1
+  const sosHeader = new Uint8Array([1, 1, 0, 0, 63, 0]);
+  const scan = new Uint8Array([0x00, 0x3f, 0xff, 0x00, 0x7f]);
+  return concat([
+    new Uint8Array([0xff, 0xd8]),
+    jpegSeg(0xe0, enc('JFIF\0\x01\x01\0\0\x01\0\x01\0\0')),
+    jpegSeg(0xe1, exif),
+    jpegSeg(0xe1, xmp),
+    jpegSeg(0xfe, enc(`note to self, token is ghp_${'x'.repeat(36)} dont share`)),
+    jpegSeg(0xc0, sof),
+    jpegSeg(0xda, sosHeader), scan,
+    new Uint8Array([0xff, 0xd9]),
+    enc('TRAILING-FAKE-PAYLOAD'),
+  ]);
+}
+
 const pngChunk = (type: string, data: Uint8Array): Uint8Array => {
   const out = new Uint8Array(12 + data.byteLength);
   const dv = new DataView(out.buffer);

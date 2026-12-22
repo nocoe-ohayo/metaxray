@@ -2,7 +2,7 @@ import { audit } from './audit/index.js';
 import { sanitizeLossless } from './sanitize/lossless.js';
 import { sanitizeTranscode } from './sanitize/transcode.js';
 import { verify } from './verify/verify.js';
-import { syntheticJpeg } from './fixtures/synthetic.js';
+import { syntheticSample } from './fixtures/synthetic.js';
 import { processBatch, type BatchInput, type BatchResult } from './batch/batch.js';
 import { buildBatchZip } from './batch/zip.js';
 import { renderHtmlReport, renderBatchHtmlReport, escHtml } from './report/html.js';
@@ -126,7 +126,7 @@ async function ingestFiles(files: File[]): Promise<void> {
 $('file').addEventListener('change', async (e) => {
   await ingestFiles([...((e.target as HTMLInputElement).files ?? [])]);
 });
-$('sample').addEventListener('click', () => void ingest(syntheticJpeg(), 'synthetic sample'));
+$('sample').addEventListener('click', () => void ingest(syntheticSample(), 'synthetic sample'));
 const drop = $('drop');
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -334,7 +334,7 @@ $('export-card').addEventListener('click', async () => {
 // audit -> scrub -> re-audit loop, so a shared link shows the whole story
 // without the visitor needing a file of their own.
 if (new URLSearchParams(location.search).has('demo')) {
-  void ingest(syntheticJpeg(), 'synthetic sample').then(() => {
+  void ingest(syntheticSample(), 'synthetic sample').then(() => {
     ($('sanitize') as HTMLButtonElement).click();
   });
 }

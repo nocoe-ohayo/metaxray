@@ -9,6 +9,7 @@ import { parseTiff } from './formats/tiff.js';
 import { parseSvg, sniffSvg } from './formats/svg.js';
 import { parseMp4, mp4Format } from './formats/mp4.js';
 import { residualScore } from './classifier.js';
+import { secretFindings } from './secrets.js';
 
 export function sniffFormat(b: Uint8Array): Format | null {
   if (b.byteLength >= 2 && b[0] === 0xff && b[1] === 0xd8) return 'jpeg';
@@ -36,10 +37,19 @@ export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<Par
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
   if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, or MOV file (magic bytes)');
-  return f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
+  const parsed = f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
     : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
     : f === 'tiff' ? parseTiff(b) : f === 'svg' ? parseSvg(b)
     : f === 'mp4' || f === 'mov' ? parseMp4(b, f) : parseIsobmff(b); // heic | avif
+  if (!parsed.ok) return parsed;
+  // Secrets last, on top of whatever the format parser found, and
+  // first in the list: a live token outranks a timestamp. This also
+  // redacts the raw secret out of the report's own strings.
+  const secrets = secretFindings(parsed.value, b);
+  if (secrets.length > 0) {
+    parsed.value.findings = [...secrets, ...parsed.value.findings];
+  }
+  return parsed;
 }
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 export async function sha256Hex(b: Uint8Array): Promise<string> {

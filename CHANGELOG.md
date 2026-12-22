@@ -1,5 +1,19 @@
 # changelog
 
+## 1.2.0
+
+- secrets in metadata now. tokens/keys/private keys/jwts/password
+  urls/card numbers/emails hiding in comments, text chunks, xmp,
+  ai prompts, trailing junk, even the unaccounted byte gaps.
+  new rule META-SECRET-013, high (email is medium).
+- report masks them (`ghp_...(40 chars)`) and redacts the raw
+  value out of tag values + previews, so the report itself doesnt
+  re-leak the thing. yes that includes truncated previews.
+- token inside a kept c2pa/ai carrier: scrub warns it survived
+  instead of pretending clean. strip provenance to actually cut it.
+- demo sample now has a fake token in the comment too. click it,
+  watch it get caught. 270 tests now.
+
 ## 1.1.0
 
 - svg now. metadata/title/desc/comments/editor attrs cut, doctype

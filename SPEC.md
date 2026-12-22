@@ -80,6 +80,9 @@ and sanitization workbench. TypeScript strict mode, browser runtime
 | META-TRAIL-008 | HIGH | bytes past logical EOF |
 | META-TEXT-009 | MEDIUM (pHYs: LOW) | free-text / unclassified tags / unknown metadata carriers (COM, text chunks, unknown ancillary/APPn/chunks/boxes/items, padding boxes, duplicate singleton chunks, nonzero pad/reserved bytes) |
 | META-UNACCOUNTED-010 | HIGH | nonzero bytes no segment/chunk/box/item-or-sample extent explains |
+| META-C2PA-011 | MEDIUM | C2PA manifest / Content Credentials (structure-verified JUMBF or strong manifest markers); kept by default, stripped only on request |
+| META-AI-012 | MEDIUM | AI generation parameters (SD/ComfyUI/NovelAI/InvokeAI prompts+settings, IPTC digitalSourceType); kept by default, stripped only on request |
+| META-SECRET-013 | HIGH (email: MEDIUM) | credential-shaped text in metadata/trailing/unaccounted bytes or decoded tag values: GitHub/AWS/OpenAI/Anthropic/Google/Slack/Stripe keys, private-key blocks, JWTs, bearer tokens, URLs with passwords, password=/api_key= assignments, Luhn-valid card numbers, email addresses. Report shows a masked form only and redacts the raw value from tag values and previews |
 
 Residual score = `min(100, 35·HIGH + 15·MEDIUM + 5·LOW)`.
 

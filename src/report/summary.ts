@@ -56,6 +56,23 @@ export function summarizeReport(r: AuditReport): PlainSummary {
     }
   };
 
+  // A credential in metadata outranks everything else here: sharing
+  // the file shares the key. Previews are masked by the scanner, so
+  // this summary is safe to screenshot.
+  const secrets = byRule(r, 'META-SECRET-013');
+  const hardSecrets = secrets.filter((f) => f.severity === 'HIGH');
+  if (hardSecrets.length > 0) {
+    lines.push('It contains what looks like a live credential (token / key / password) '
+      + 'hidden in the metadata — anyone who downloads this file can read it. '
+      + 'Rotate it first, then scrub.');
+    for (const f of hardSecrets.slice(0, 3)) addPreview('Secret inside', f.preview, 'HIGH');
+  }
+  const softSecrets = secrets.filter((f) => f.severity !== 'HIGH');
+  if (softSecrets.length > 0) {
+    lines.push('It contains an email address in the metadata.');
+    for (const f of softSecrets.slice(0, 2)) addPreview('Email inside', f.preview, f.severity);
+  }
+
   const gps = byRule(r, 'META-GPS-001')[0];
   if (gps?.severity === 'HIGH') {
     lines.push(`It reveals where the ${noun} was taken — GPS coordinates are inside the file.`);

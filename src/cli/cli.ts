@@ -24,7 +24,7 @@ import {
 // given: it is evidence about origin, so removing it is an explicit
 // choice, never the default.
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 export type FailOn = 'high' | 'medium' | 'low' | 'never';
 
@@ -58,6 +58,8 @@ export interface CliDeps {
 
 export const HELP = `metaxray ${VERSION} — see what your photo carries, scrub it locally, prove it is gone.
 Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV.
+Finds GPS, serials, thumbnails, hidden bytes, C2PA/AI prompts, and
+tokens/keys/emails hiding in metadata (masked in the report).
 
 Usage:
   metaxray [scan] <file-or-dir...> [options]

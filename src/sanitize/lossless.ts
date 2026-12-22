@@ -10,6 +10,7 @@ import { inflateZlibInfo } from '../audit/icc.js';
 import { rebuildTiff } from '../audit/formats/tiff.js';
 import { planMp4Scrub } from '../audit/formats/mp4.js';
 import { planMp3Scrub } from '../audit/formats/mp3.js';
+import { planFlacScrub } from '../audit/formats/flac.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -475,6 +476,12 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
       }
     }
     return ok({ bytes: out, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'flac') {
+    const plan = planFlacScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });
   }
   if (p.format === 'mp3') {

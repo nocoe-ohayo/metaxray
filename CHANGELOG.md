@@ -1,5 +1,25 @@
 # changelog
 
+## 1.14.0
+
+- midi now. meta text events (track name, copyright, lyrics,
+  markers, cue points, instrument/program/device names, free
+  text), sequencer-specific blobs, smpte offset, sequence
+  number, unknown meta, unknown chunks between tracks, bytes
+  after end-of-track, oversized mthd, trailing junk. secret
+  scan runs on all of it.
+- scrub folds dropped events' delta time into the next kept
+  event (timing doesnt move), kept events byte for byte,
+  deltas rewritten minimal (non-minimal varlen padding is a
+  covert channel, reported). tempo/time/key signature stay.
+  sysex kept as-is, not scanned, warned. missing end-of-track
+  appended, header track count fixed.
+- broken event stream (running status first, high-bit data
+  byte, meta overrunning its track): scrub refuses. no midi
+  player on this box to verify playback with, so verified at
+  the byte level instead: scrubbed output is exactly header +
+  tempo + notes at the same deltas. 412 tests now.
+
 ## 1.13.0
 
 - aiff/aifc now. name/auth/(c)/anno text, comt comments with

@@ -70,6 +70,8 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('HEADER')) out.push('PSD: no header');
   } else if (p.format === 'bmp') {
     if (!kinds.has('PIXELS')) out.push('BMP: no pixel data');
+  } else if (p.format === 'midi') {
+    if (!kinds.has('TRACK')) out.push('MIDI: no tracks');
   } else if (p.format === 'aiff') {
     if (!kinds.has('COMM')) out.push('AIFF: no COMM chunk');
     if (!kinds.has('SSND')) out.push('AIFF: no SSND chunk');

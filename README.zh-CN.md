@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga aiff midi。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -92,7 +92,15 @@ aiff/aifc：wav 的大端表亲。name/auth/copyright/anno 文字、
 频整段留，长度推不出来）。marker 名字清空但 marker 本身
 留着，inst 的 loop 还指着它们。midi chunk 是演奏数据，原
 样留、不扫描，明说。音频字节逐字节不变。
-404 个测试。测得多是因为解析器有 bug = 泄漏还在。
+midi：音符不泄，meta 事件泄。track name、版权、歌词、
+marker、cue point、乐器/program/device 名字、自由文字、
+sequencer blob、smpte offset，全切，delta 时间折进下一个
+保留的事件，所以时序不动。轨道之间的未知 chunk、end-of-
+track 后面的字节也切。非最小编码的 varlen padding 能藏
+bit，会报、会重写成最小。tempo/拍号/调号留着，那是音乐
+本身。sysex 是音色数据，原样留、不扫描、会警告。事件流
+坏了：scrub 说不。
+412 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

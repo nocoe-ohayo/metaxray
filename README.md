@@ -23,8 +23,8 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff. ok all of them now.
-really this time. probably.
+mkv webm pdf avi psd bmp ico tga aiff midi. ok all of them
+now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -110,7 +110,16 @@ both cut (compressed aifc audio kept whole, cant derive its
 length). marker names emptied but markers stay, inst loops
 point at them. midi chunk is performance data, kept as-is,
 not scanned, saying it out loud. audio bytes verbatim.
-404 tests. i test a lot because parser bug = leak still there.
+midi: notes arent the leak, meta events are. track name,
+copyright, lyrics, markers, cue points, instrument/program/
+device names, free text, sequencer blobs, smpte offset, all
+cut, delta time folded into the next kept event so timing
+doesnt move. unknown chunks between tracks and bytes after
+end-of-track cut too. non-minimal varlen padding can hide
+bits, reported and rewritten minimal. tempo/time/key sig
+stay, thats the music. sysex is patch data, kept as-is, not
+scanned, warned. broken event stream: scrub says no.
+412 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

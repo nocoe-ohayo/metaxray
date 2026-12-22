@@ -44,7 +44,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr。行，全齐了。这次是真的。大概。
+pptx epub odt ods odp exr wma wmv asf。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -168,7 +168,20 @@ float 写法的 gps。管线自己写的自定义属性也算，writer、
 改名合成就坏了。multi-part/deep：只查第一个 header，
 scrub 说不。chunk 偏移指回 header、chunk 互相重叠、属性
 重复：scrub 说不。
-464 个测试。测得多是因为解析器有 bug = 泄漏还在。
+wma/wmv/asf：header 对象就是日记。content description
+（title/author/copyright/description/rating）、extended
+content description（album/composer/genre、
+WM/EncodingSettings 报你编码器、WM/Picture 封面、unique
+file id、自定义 WM/*）、codec list、marker 章节名、
+script command（到时间点自动触发的 url，真的）、
+metadata 对象、stream name、language list、file-id guid
+加创建时间。清洗是原地的：元数据对象换成等长 padding
+再清零，packet/index 偏移不动，照样能播。结构对象是白
+名单，不在名单上的全变 padding，冷门 streaming 对象也
+一起，抱歉。aspectratio 条目留着，那是渲染。data
+packet 不扫描，payload 里的 script command 可能还在，
+会警告。加密的：能查，不能洗。
+472 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

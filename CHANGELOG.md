@@ -1,5 +1,33 @@
 # changelog
 
+## 1.22.0
+
+- wma/wmv/asf now. header objects: content description,
+  extended content description (WM/* incl. EncodingSettings,
+  Picture cover art, UniqueFileIdentifier, custom fields),
+  codec list, markers, script commands, metadata objects,
+  stream names, language list, file-id guid (also in the
+  data/simple-index objects) + creation date. utf-16 strings
+  are decoded into tags so a token in a description gets
+  caught even though the raw bytes are utf-16. unknown
+  header objects get their utf-16 strings extracted too.
+  format name comes from the streams: video -> wmv, audio
+  only -> wma, neither -> asf.
+- scrub is in place: non-whitelist objects become same-length
+  Padding with zeroed payloads, file-id/creation-date/stream
+  names/language strings zeroed, metadata AspectRatioX/Y
+  kept and other entries zeroed, nonzero padding + trailing
+  junk zeroed. packets and index byte for byte, offsets
+  never move. data packets not scanned (payload script
+  commands / payload extensions warned, not audited).
+  encrypted stream, object size lying past its parent,
+  header object count lying: scrub refuses. the unix-epoch
+  FILETIME placeholder ffmpeg writes is not a date finding.
+- verified with real ffmpeg wma + wmv (title/artist/comment/
+  encoder): scrubbed 100 -> 0, framemd5 of decoded audio and
+  video identical, ffprobe metadata gone, aspect ratio kept.
+  472 tests now.
+
 ## 1.21.0
 
 - exr now. header attributes are the diary: owner, comments,

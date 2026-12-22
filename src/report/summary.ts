@@ -40,12 +40,12 @@ const tagValue = (r: AuditReport, ...keys: string[]): string | undefined =>
 export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
   const noun = r.format === 'mp4' || r.format === 'mov'
-    || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' ? 'video'
-    : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'aiff' || r.format === 'au' ? 'audio file'
+    || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' || r.format === 'wmv' ? 'video'
+    : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'aiff' || r.format === 'au' || r.format === 'wma' ? 'audio file'
     : r.format === 'pdf' || r.format === 'rtf' || r.format === 'docx'
     || r.format === 'xlsx' || r.format === 'pptx' || r.format === 'epub'
     || r.format === 'odt' || r.format === 'ods' || r.format === 'odp' ? 'document'
-    : r.format === 'svg' || r.format === 'psd' || r.format === 'midi' ? 'file' : 'photo';
+    : r.format === 'svg' || r.format === 'psd' || r.format === 'midi' || r.format === 'asf' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];
   const preview: SummaryPreviewItem[] = [];
@@ -166,11 +166,11 @@ export function summarizeReport(r: AuditReport): PlainSummary {
     headline = 'Nothing risky found — this file looks clean to share.';
   } else if (high > 0) {
     verdict = 'danger';
-    headline = r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg'
+    headline = r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'wma'
       ? 'Don’t share this yet — it gives away more than the song.'
       : r.format === 'pdf'
         ? 'Don’t share this yet — it gives away more than the document.'
-        : r.format === 'avi'
+        : r.format === 'avi' || r.format === 'wmv'
           ? 'Don’t share this yet — it gives away more than the video.'
           : 'Don’t share this yet — it gives away more than the picture.';
   } else if (nonProvenance.length === 0) {

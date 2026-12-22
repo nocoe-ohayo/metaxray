@@ -45,7 +45,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr. ok all of them
+pptx epub odt ods odp exr wma wmv asf. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -197,7 +197,23 @@ channel/layer names stay, they are structure, renaming them
 breaks compositing. multi-part/deep: first header audited,
 scrub says no. chunk offset pointing into the header, chunks
 overlapping, duplicate attributes: scrub says no.
-464 tests. i test a lot because parser bug = leak still there.
+wma/wmv/asf: header objects are the diary. content
+description (title/author/copyright/description/rating),
+extended content description (album/composer/genre,
+WM/EncodingSettings naming your encoder, WM/Picture cover
+art, unique file id, custom WM/* stuff), codec list,
+marker chapter names, script commands (urls that fire at
+timestamps, yes really), metadata objects, stream names,
+language list, file-id guid + creation date. scrub is in
+place: metadata objects become same-length padding with
+zeroed payloads, so packet/index offsets never move and it
+still plays. structural objects are a whitelist, anything
+not on it becomes padding, exotic streaming objects
+included, sorry. aspectratio entries stay, thats rendering.
+data packets are not scanned, payload-level script commands
+can still be in there, warned. encrypted: audit yes,
+scrub no.
+472 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

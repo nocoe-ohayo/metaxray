@@ -78,6 +78,9 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('OPF')) out.push('EPUB: no opf');
   } else if (p.format === 'odt' || p.format === 'ods' || p.format === 'odp') {
     if (!kinds.has('CONTENT')) out.push(`${p.format.toUpperCase()}: no content.xml`);
+  } else if (p.format === 'wma' || p.format === 'wmv' || p.format === 'asf') {
+    if (!kinds.has('HEADER')) out.push('ASF: no header');
+    if (!kinds.has('DATA')) out.push('ASF: no data packets');
   } else if (p.format === 'exr') {
     if (!kinds.has('HEADER')) out.push('EXR: no header');
     if (!kinds.has('CHUNKS')) out.push('EXR: no pixel chunks');

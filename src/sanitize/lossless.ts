@@ -16,6 +16,7 @@ import { planOggScrub } from '../audit/formats/ogg.js';
 import { planMatroskaScrub } from '../audit/formats/matroska.js';
 import { planPdfScrub } from '../audit/formats/pdf.js';
 import { planAviScrub } from '../audit/formats/avi.js';
+import { planPsdScrub } from '../audit/formats/psd.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -159,7 +160,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const missing = again.value.findings.filter(
     (f) => f.key.startsWith('Missing'));
   const noImage = missing.length > 0 || damage.some((d) =>
-    /no movi|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
+    /no movi|no merged image|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -526,6 +527,14 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // Metadata chunks renamed JUNK + zeroed in place; movi bytes
     // and every index offset stay put (see avi.ts).
     const plan = planAviScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'psd') {
+    // Resources cut to a rendering whitelist, layer names zeroed
+    // in place, merged image bytes untouched (see psd.ts).
+    const plan = planPsdScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

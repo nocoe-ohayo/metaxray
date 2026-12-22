@@ -15,6 +15,7 @@ import { parseOgg, sniffOgg } from './formats/ogg.js';
 import { parseMatroska, matroskaFormat } from './formats/matroska.js';
 import { parsePdf, sniffPdf } from './formats/pdf.js';
 import { parseAvi, sniffAvi } from './formats/avi.js';
+import { parsePsd, sniffPsd } from './formats/psd.js';
 import { residualScore } from './classifier.js';
 import { secretFindings } from './secrets.js';
 
@@ -39,6 +40,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
   const matroska = matroskaFormat(b);
   if (matroska) return matroska;
   if (sniffOgg(b)) return 'ogg';
+  if (sniffPsd(b)) return 'psd';
   if (sniffAvi(b)) return 'avi';
   if (sniffWav(b)) return 'wav';
   if (sniffFlac(b)) return 'flac';
@@ -51,7 +53,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
 export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<ParsedMedia> {
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
-  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, or PDF, or AVI file (magic bytes)');
+  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, or PDF, AVI, or PSD file (magic bytes)');
   const parsed = f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
     : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
     : f === 'tiff' ? parseTiff(b) : f === 'svg' ? parseSvg(b)
@@ -59,7 +61,7 @@ export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<Par
     : f === 'mp3' ? parseMp3(b) : f === 'flac' ? parseFlac(b)
     : f === 'wav' ? parseWav(b) : f === 'ogg' ? parseOgg(b)
     : f === 'mkv' || f === 'webm' ? parseMatroska(b, f)
-    : f === 'pdf' ? parsePdf(b) : f === 'avi' ? parseAvi(b) : parseIsobmff(b); // heic | avif
+    : f === 'pdf' ? parsePdf(b) : f === 'avi' ? parseAvi(b) : f === 'psd' ? parsePsd(b) : parseIsobmff(b); // heic | avif
   if (!parsed.ok) return parsed;
   // Secrets last, on top of whatever the format parser found, and
   // first in the list: a live token outranks a timestamp. This also

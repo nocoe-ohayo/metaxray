@@ -1,5 +1,22 @@
 # changelog
 
+## 1.10.0
+
+- psd now. image resources: exif (gps counts), xmp, iptc
+  caption/byline, embedded jpeg thumbnail, url + workflow url,
+  copyright flag, version info writer name, alpha channel
+  names, slices, print info, resolution, saved paths, unknown
+  resources. layer names + the luni unicode copy. secret scan
+  runs on all of it.
+- scrub keeps header, colour-mode data, a rendering whitelist
+  of resources (halftone/transfer/duotone, global angle/
+  altitude, pixel aspect), layer section with names zeroed in
+  place, merged image data byte for byte. trailing bytes after
+  raw/rle image data truncated. verified a scrubbed psd still
+  opens in PIL with identical pixels.
+- psb (version 2): partial audit, scrub refuses. section or
+  layer sizes lying past the file: scrub refuses. 378 tests now.
+
 ## 1.9.0
 
 - avi now. LIST INFO (title/artist/engineer/software/date/

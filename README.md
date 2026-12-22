@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi. ok all of them now. really this time. probably.
+mkv webm pdf avi psd. ok all of them now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -77,7 +77,13 @@ movi bytes dont change. still plays, seeking still works.
 ffmpeg reserves index space as JUNK with a little template in
 it, thats not a stash, i dont flag it. chunk size lying past
 its parent: scrub says no instead of guessing.
-370 tests. i test a lot because parser bug = leak still there.
+psd: photoshop files leak like a diary. exif/xmp/iptc caption,
+embedded jpeg thumbnail, url, writer name in version info,
+alpha + layer names (unicode copy too). resources cut to a
+rendering whitelist, layer names zeroed in place, merged
+image bytes dont change. paths go too, path name is text,
+sorry. psb big-doc version: audit partial, scrub says no.
+378 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

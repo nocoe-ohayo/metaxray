@@ -43,7 +43,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
     || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' ? 'video'
     : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' ? 'audio file'
     : r.format === 'pdf' ? 'document'
-    : r.format === 'svg' ? 'file' : 'photo';
+    : r.format === 'svg' || r.format === 'psd' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;
   const lines: string[] = [];
   const preview: SummaryPreviewItem[] = [];

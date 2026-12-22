@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -65,7 +65,12 @@ avi：LIST INFO 标签（标题/歌手/工程师/软件/日期）、轨道名、
 偏移不动，movi 字节不变。照样能播，拖进度条也没事。ffmpeg
 会拿 JUNK 预留索引空间，里面有个小模板，那不是藏东西，我
 不报。chunk 尺寸撒谎串出父级：scrub 直接说不，不猜。
-370 个测试。测得多是因为解析器有 bug = 泄漏还在。
+psd：photoshop 文件跟日记一样能泄。exif/xmp/iptc 标题、
+嵌入的 jpeg 缩略图、url、version info 里的作者名、alpha
+和图层名（unicode 那份副本也算）。resources 只留渲染白名
+单，图层名原地清零，合并图像字节不变。路径一起没，路径
+名也是文字，抱歉。psb 大文件版：能查一部分，scrub 说不。
+378 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

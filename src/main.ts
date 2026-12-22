@@ -199,8 +199,8 @@ $('sanitize').addEventListener('click', async () => {
     scrubbedMime = formatMime(inputReport.format); // AVIF stays image/avif, never heic
     extra = `Removed: ${removedSegments.join(', ') || 'nothing'}`;
   } else if (inputReport.format === 'svg' || inputReport.format === 'mp4'
-      || inputReport.format === 'mov') {
-    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+      || inputReport.format === 'mov' || inputReport.format === 'mp3') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3 scrub is Mode A only (metadata cut, content bytes untouched).</p>';
     return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -264,6 +264,7 @@ $('export-img').addEventListener('click', () => {
     : outputMime === 'image/svg+xml' ? 'svg'
     : outputMime === 'video/mp4' ? 'mp4'
     : outputMime === 'video/quicktime' ? 'mov'
+    : outputMime === 'audio/mpeg' ? 'mp3'
     : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });

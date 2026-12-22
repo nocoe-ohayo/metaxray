@@ -20,11 +20,17 @@ or just open this and click the sample. fake gps + fake token,
 watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
-jpeg png webp heic avif gif tiff svg mp4 mov. ok all of them now.
+jpeg png webp heic avif gif tiff svg mp4 mov mp3. ok all of them now.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
-270 tests. i test a lot because parser bug = leak still there.
+mp3: id3v2 head + id3v1 tail cut whole. title/artist/comments/
+lyrics/cover art, also priv/ufid frames nobody looks at. token
+hiding in a comment gets caught same as photos. audio frames
+byte for byte same, still plays. xing/lame header frame stays
+tho, it can name your encoder. cant cut it without touching
+audio, so i warn you instead.
+286 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

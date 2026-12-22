@@ -1,5 +1,21 @@
 # changelog
 
+## 1.3.0
+
+- mp3 now. id3v2 (2.2/2.3/2.4) frames audited: title/artist/
+  composer/comments/lyrics/cover art, plus priv/ufid/popm and
+  whatever unknown frames are in there. id3v1 + tag+ + ape tail
+  too. secret scan runs on the tag text, same masked report.
+- scrub cuts the whole id3v2 head and id3v1/ape tail, junk
+  between frames too. audio frame bytes dont change at all,
+  still plays. tested with real ffmpeg files (vbr, cover art),
+  decode still ok.
+- lying tag sizes / truncated frames dont crash it and dont
+  sneak tag bytes into the "audio" part. if the size lies big
+  and swallows the song, frames get recovered from the padding.
+- xing/lame header frame stays, its an audio frame. it can name
+  your encoder, audit warns you. 286 tests now.
+
 ## 1.2.0
 
 - secrets in metadata now. tokens/keys/private keys/jwts/password

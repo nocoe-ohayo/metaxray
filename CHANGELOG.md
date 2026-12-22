@@ -1,5 +1,21 @@
 # changelog
 
+## 1.15.0
+
+- pnm now. pbm/pgm/ppm/pam. comments anywhere whitespace
+  goes (header + between ascii samples), pam arbitrary
+  header fields (author lines readers ignore), trailing
+  bytes, p4 row pad bits, non-canonical ascii sample tokens
+  (leading zeros / plus signs). secret scan runs on all of it.
+- scrub rebuilds canonical header, binary raster byte for
+  byte, ascii samples re-emitted same values, pad bits
+  zeroed. custom pam tupltype kept + tagged (rendering
+  semantics). truncated raster / duplicate pam structural
+  field: scrub refuses.
+- verified with a real PIL ppm (creator comment + token
+  injected, pixels identical after, token gone) and a real
+  ffmpeg pam (scrub byte-identical, framemd5 same). 420 tests now.
+
 ## 1.14.0
 
 - midi now. meta text events (track name, copyright, lyrics,

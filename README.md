@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi. ok all of them
+mkv webm pdf avi psd bmp ico tga aiff midi pnm. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -119,7 +119,17 @@ end-of-track cut too. non-minimal varlen padding can hide
 bits, reported and rewritten minimal. tempo/time/key sig
 stay, thats the music. sysex is patch data, kept as-is, not
 scanned, warned. broken event stream: scrub says no.
-412 tests. i test a lot because parser bug = leak still there.
+pnm: pbm/pgm/ppm/pam, the dumb old ones. comments can sit
+anywhere whitespace can, header and between ascii samples
+too, and writers really do write "# Creator: <name>" in
+there. pam header takes arbitrary KEY value lines readers
+ignore, author lines ride along unseen. scrub rebuilds a
+canonical header, raster byte for byte (ascii samples
+re-emitted, same values, comments have nowhere to live),
+p4 row pad bits zeroed, trailing junk cut. custom pam
+tupltype is rendering semantics, kept and tagged, not cut.
+truncated raster or duplicate pam width: scrub says no.
+420 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

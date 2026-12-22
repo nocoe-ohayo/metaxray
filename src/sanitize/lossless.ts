@@ -22,6 +22,7 @@ import { planIcoScrub } from '../audit/formats/ico.js';
 import { planTgaScrub } from '../audit/formats/tga.js';
 import { planAiffScrub } from '../audit/formats/aiff.js';
 import { planMidiScrub } from '../audit/formats/midi.js';
+import { planPnmScrub } from '../audit/formats/pnm.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -576,6 +577,14 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // Text meta events drop, deltas fold into the next kept
     // event so timing doesnt move, notes byte for byte.
     const plan = planMidiScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'pnm') {
+    // Canonical header, comments/pam fields/trailing gone,
+    // raster verbatim (ascii samples re-emitted same values).
+    const plan = planPnmScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

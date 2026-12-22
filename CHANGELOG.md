@@ -1,5 +1,22 @@
 # changelog
 
+## 1.9.0
+
+- avi now. LIST INFO (title/artist/engineer/software/date/
+  copyright/comments), stream names, strd codec data, id3/xmp
+  chunks stuffed into the riff, unknown chunks/lists, non-zero
+  JUNK padding, avih reserved fields, trailing bytes. secret
+  scan runs on all of it. AVIX OpenDML continuation segments
+  walked too.
+- scrub renames metadata chunks to JUNK and zeroes them in
+  place, same length: idx1/indx offsets never move, movi bytes
+  dont change. ffmpeg's reserved-index JUNK template is muxer
+  scaffolding, not a stash, not flagged. tested with a real
+  ffmpeg avi (title/artist/comment/software), framemd5 for
+  video+audio identical after, ffprobe tags gone.
+- chunk size lying past its parent / RIFF size past the file:
+  audit flags it, scrub refuses. 370 tests now.
+
 ## 1.8.0
 
 - pdf now. info dict (author/creator/producer/dates/keywords +

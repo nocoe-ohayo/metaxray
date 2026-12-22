@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf. ok all of them now. really this time. probably.
+mkv webm pdf avi. ok all of them now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -69,7 +69,15 @@ uris stay (visible structure, not metadata). encrypted or signed:
 audit yes, scrub no. i cant decrypt it and im not silently
 voiding your signature bro. broken xref / lying stream length:
 scrub says no instead of guessing which objects are live.
-359 tests. i test a lot because parser bug = leak still there.
+avi: LIST INFO tags (title/artist/engineer/software/date),
+stream names, id3/xmp chunks stuffed in, unknown chunks, junk
+padding that isnt zero. metadata chunks get renamed JUNK and
+zeroed in place, same length, so idx1 offsets never move and
+movi bytes dont change. still plays, seeking still works.
+ffmpeg reserves index space as JUNK with a little template in
+it, thats not a stash, i dont flag it. chunk size lying past
+its parent: scrub says no instead of guessing.
+370 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

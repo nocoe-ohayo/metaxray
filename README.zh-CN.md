@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf。行，全齐了。这次是真的。大概。
+mkv webm pdf avi。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -59,7 +59,13 @@ xfa xml 里那份副本、页面缩略图、trailer id。还有经典款：
 不是元数据）。加密或者签了名的：能查，不能洗。我解不开密，
 也不会一声不吭把你签名作废 bro。xref 坏了 / stream 长度撒谎：
 scrub 直接说不，不猜哪些对象是活的。
-359 个测试。测得多是因为解析器有 bug = 泄漏还在。
+avi：LIST INFO 标签（标题/歌手/工程师/软件/日期）、轨道名、
+塞进去的 id3/xmp chunk、不认识的 chunk、不是零的 junk 填充。
+元数据 chunk 原地改名 JUNK 再清零，长度不变，所以 idx1 的
+偏移不动，movi 字节不变。照样能播，拖进度条也没事。ffmpeg
+会拿 JUNK 预留索引空间，里面有个小模板，那不是藏东西，我
+不报。chunk 尺寸撒谎串出父级：scrub 直接说不，不猜。
+370 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

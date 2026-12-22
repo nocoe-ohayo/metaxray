@@ -202,8 +202,8 @@ $('sanitize').addEventListener('click', async () => {
       || inputReport.format === 'mov' || inputReport.format === 'mp3' || inputReport.format === 'flac'
       || inputReport.format === 'wav' || inputReport.format === 'ogg'
       || inputReport.format === 'mkv' || inputReport.format === 'webm'
-      || inputReport.format === 'pdf') {
-    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+      || inputReport.format === 'pdf' || inputReport.format === 'avi') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF/AVI scrub is Mode A only (metadata cut, content bytes untouched).</p>';
     return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -271,6 +271,7 @@ $('export-img').addEventListener('click', () => {
     : outputMime === 'audio/wav' ? 'wav' : outputMime === 'audio/ogg' ? 'ogg'
     : outputMime === 'video/x-matroska' ? 'mkv' : outputMime === 'video/webm' ? 'webm'
     : outputMime === 'application/pdf' ? 'pdf'
+    : outputMime === 'video/x-msvideo' ? 'avi'
     : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });

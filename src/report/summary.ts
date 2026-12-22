@@ -40,7 +40,7 @@ const tagValue = (r: AuditReport, ...keys: string[]): string | undefined =>
 export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
   const noun = r.format === 'mp4' || r.format === 'mov'
-    || r.format === 'mkv' || r.format === 'webm' ? 'video'
+    || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' ? 'video'
     : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' ? 'audio file'
     : r.format === 'pdf' ? 'document'
     : r.format === 'svg' ? 'file' : 'photo';
@@ -168,7 +168,9 @@ export function summarizeReport(r: AuditReport): PlainSummary {
       ? 'Don’t share this yet — it gives away more than the song.'
       : r.format === 'pdf'
         ? 'Don’t share this yet — it gives away more than the document.'
-        : 'Don’t share this yet — it gives away more than the picture.';
+        : r.format === 'avi'
+          ? 'Don’t share this yet — it gives away more than the video.'
+          : 'Don’t share this yet — it gives away more than the picture.';
   } else if (nonProvenance.length === 0) {
     verdict = 'choice';
     headline = 'No leaks — but this file carries proof of where it came from. You decide whether that stays.';

@@ -62,6 +62,9 @@ export function structuralDamage(p: ParsedMedia): string[] {
   } else if (p.format === 'mkv' || p.format === 'webm') {
     if (!kinds.has('Tracks')) out.push(`${p.format.toUpperCase()}: no tracks`);
     if (!kinds.has('Cluster')) out.push(`${p.format.toUpperCase()}: no cluster`);
+  } else if (p.format === 'avi') {
+    if (!kinds.has('movi')) out.push('AVI: no movi list');
+    if (!kinds.has('LIST-hdrl')) out.push('AVI: no hdrl list');
   } else if (p.format === 'pdf') {
     if (!kinds.has('CATALOG')) out.push('PDF: no catalog');
     if (!kinds.has('PAGES')) out.push('PDF: no /Pages tree');

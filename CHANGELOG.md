@@ -1,5 +1,22 @@
 # changelog
 
+## 1.12.0
+
+- tga now. no magic bytes: claimed only with the v2 footer
+  signature or when the pixel stream lands exactly on eof
+  (rle packets counted). v1 + trailing junk = unknown format,
+  said out loud instead of guessing.
+- extension area audited field by field: author, comments,
+  date/time, job name, software+version, gamma/aspect,
+  postage-stamp thumbnail, color correction/scanline tables.
+  developer entries, image id field, unused colormap, gap and
+  trailing bytes too. secret scan runs on all of it.
+- scrub rebuilds header (id/origin/interleaving gone) +
+  colormap + pixels verbatim, drops extension/developer/
+  footer. verified with real PIL + ffmpeg tgas, scrubbed file
+  reopens in PIL with identical pixels, token gone. rle count
+  lying / offsets into pixels: scrub refuses. 396 tests now.
+
 ## 1.11.0
 
 - bmp now. v5 embedded icc profile, linked profile filename

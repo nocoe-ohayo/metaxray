@@ -21,7 +21,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // pHYs is just DPI, but Mode A deletes it, so report it (LOW) too.
   // Density/resolution is just DPI (PNG pHYs, TIFF X/YResolution), but
   // Mode A deletes it, so report it (LOW) too.
-  { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit|SvgDoctype)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
+  { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit|SvgDoctype|Gamma|PixelAspectRatio|ColorCorrectionTable|ImageOrigin)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
   // Empty ID3 tag shell: no fields leaked, but scrub cuts it, so report it.
   { re: /^(ID3v1Tag|ID3v2Tag|Tags|Attachments|Chapters)$/, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip the empty metadata carrier' },
   // CRC 对不上 = 内容不可信，不能当干净文件放行

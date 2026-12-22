@@ -19,6 +19,7 @@ import { planAviScrub } from '../audit/formats/avi.js';
 import { planPsdScrub } from '../audit/formats/psd.js';
 import { planBmpScrub } from '../audit/formats/bmp.js';
 import { planIcoScrub } from '../audit/formats/ico.js';
+import { planTgaScrub } from '../audit/formats/tga.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -549,6 +550,14 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
   }
   if (p.format === 'ico') {
     const plan = planIcoScrub(b, opts.keepIcc ?? false, keepProvenance);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'tga') {
+    // Header rebuilt (id/origin/interleaving gone), colormap +
+    // pixels verbatim, extension/developer/footer dropped.
+    const plan = planTgaScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

@@ -23,7 +23,8 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico. ok all of them now. really this time. probably.
+mkv webm pdf avi psd bmp ico tga. ok all of them now. really
+this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -90,7 +91,18 @@ rebuild header+palette+pixels, gap/trailing/profile dont get
 copied, pixels verbatim. ico: favicon is a bag of pngs, png
 rules apply inside, token in a text chunk gets caught. dib
 entries get ppm zeroed. directory rebuilt, offsets fixed.
-387 tests. i test a lot because parser bug = leak still there.
+tga: no magic bytes, so i only claim it when the footer
+signature is there or the pixels land exactly on eof. v1 file
+with junk glued after the pixels looks like random binary to
+me, unknown format, honest. v2 extension area is the leak:
+author, four comment lines, date, job name, software+version,
+postage-stamp thumbnail of the whole picture. developer area
+blobs too, image id field too. scrub rebuilds header +
+colormap + pixels verbatim, all that stuff dropped, gamma in
+the extension goes too (warned). unused colormap on a
+truecolor file is a stash slot, dropped. rle count lying or
+extension offset pointing into the pixels: scrub says no.
+396 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

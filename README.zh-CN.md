@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -76,7 +76,16 @@ bmp：笨到没什么可泄，除了 v5 能嵌 icc profile、还能按
 调色板+像素，gap/尾巴/profile 不复制，像素逐字节。ico：
 favicon 就是一袋 png，里面按 png 规则查，text chunk 里
 的 token 照抓。dib 条目 ppm 清零。目录重建，偏移修好。
-387 个测试。测得多是因为解析器有 bug = 泄漏还在。
+tga：没有 magic，所以只有 footer 签名在、或者像素正好落
+在文件尾，我才认它。v1 文件像素后面粘了垃圾，在我看来跟
+随机二进制没区别，unknown format，老实说。v2 的 extension
+area 才是泄漏点：作者、四行注释、日期、job 名、软件加版
+本、还有一整张图的 postage-stamp 缩略图。developer area
+的 blob、image id 字段也算。scrub 重建 header+调色板+像
+素逐字节，那些全丢，extension 里的 gamma 也一起没（会警
+告）。truecolor 文件里没人用的调色板是藏东西的槽，丢。
+rle 计数撒谎、或者 extension 偏移指进像素里：scrub 说不。
+396 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -70,7 +70,13 @@ psd：photoshop 文件跟日记一样能泄。exif/xmp/iptc 标题、
 和图层名（unicode 那份副本也算）。resources 只留渲染白名
 单，图层名原地清零，合并图像字节不变。路径一起没，路径
 名也是文字，抱歉。psb 大文件版：能查一部分，scrub 说不。
-378 个测试。测得多是因为解析器有 bug = 泄漏还在。
+bmp：笨到没什么可泄，除了 v5 能嵌 icc profile、还能按
+文件名 link 一个（你硬盘上的路径），像素前面的 gap 是藏
+东西的好地方，尾巴字节也是，ppm 就是 dpi。重建 header+
+调色板+像素，gap/尾巴/profile 不复制，像素逐字节。ico：
+favicon 就是一袋 png，里面按 png 规则查，text chunk 里
+的 token 照抓。dib 条目 ppm 清零。目录重建，偏移修好。
+387 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

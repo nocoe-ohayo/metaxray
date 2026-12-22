@@ -68,6 +68,12 @@ export function structuralDamage(p: ParsedMedia): string[] {
   } else if (p.format === 'psd') {
     if (!kinds.has('IMAGEDATA')) out.push('PSD: no merged image data');
     if (!kinds.has('HEADER')) out.push('PSD: no header');
+  } else if (p.format === 'bmp') {
+    if (!kinds.has('PIXELS')) out.push('BMP: no pixel data');
+  } else if (p.format === 'ico') {
+    if (!kinds.has('ICON-PNG') && !kinds.has('ICON-DIB')) {
+      out.push('ICO: no icon image');
+    }
   } else if (p.format === 'pdf') {
     if (!kinds.has('CATALOG')) out.push('PDF: no catalog');
     if (!kinds.has('PAGES')) out.push('PDF: no /Pages tree');
@@ -82,7 +88,7 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('meta') && !kinds.has('moov')) out.push('ISO-BMFF: no meta/moov');
   }
   if ((p.format === 'jpeg' || p.format === 'png' || p.format === 'webp'
-      || p.format === 'gif' || p.format === 'tiff' || p.format === 'psd')
+      || p.format === 'gif' || p.format === 'tiff' || p.format === 'psd' || p.format === 'bmp' || p.format === 'ico')
       && (!p.dimensions || p.dimensions.width <= 0 || p.dimensions.height <= 0)) {
     out.push('no valid dimensions');
   }

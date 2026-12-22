@@ -1,5 +1,21 @@
 # changelog
 
+## 1.11.0
+
+- bmp now. v5 embedded icc profile, linked profile filename
+  (a path off your disk), gap between header/palette and
+  pixels, trailing bytes, reserved fields, ppm dpi. scrub
+  rebuilds header+dib+palette+pixels, cstype back to srgb,
+  pixels verbatim. pixel offset inside the header or truncated
+  pixels: scrub refuses.
+- ico/cur now. png entries parsed with the real png parser
+  (tags keep file offsets, secret scan sees inside), dib
+  entries checked for ppm. scrub cuts png metadata chunks,
+  zeroes dib ppm, rebuilds the directory with fresh offsets.
+  overlapping/out-of-bounds entries: scrub refuses. verified
+  scrubbed bmp+ico still open in PIL, token gone.
+- 387 tests now.
+
 ## 1.10.0
 
 - psd now. image resources: exif (gps counts), xmp, iptc

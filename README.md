@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd. ok all of them now. really this time. probably.
+mkv webm pdf avi psd bmp ico. ok all of them now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -83,7 +83,14 @@ alpha + layer names (unicode copy too). resources cut to a
 rendering whitelist, layer names zeroed in place, merged
 image bytes dont change. paths go too, path name is text,
 sorry. psb big-doc version: audit partial, scrub says no.
-378 tests. i test a lot because parser bug = leak still there.
+bmp: too dumb to leak, except v5 embeds an icc profile or
+links one by filename (a path off your disk), the gap before
+the pixels is a stash slot, trailing bytes too, ppm is dpi.
+rebuild header+palette+pixels, gap/trailing/profile dont get
+copied, pixels verbatim. ico: favicon is a bag of pngs, png
+rules apply inside, token in a text chunk gets caught. dib
+entries get ppm zeroed. directory rebuilt, offsets fixed.
+387 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

@@ -24,7 +24,7 @@ import {
 // given: it is evidence about origin, so removing it is an explicit
 // choice, never the default.
 
-export const VERSION = '1.10.0';
+export const VERSION = '1.11.0';
 
 export type FailOn = 'high' | 'medium' | 'low' | 'never';
 
@@ -57,7 +57,7 @@ export interface CliDeps {
 }
 
 export const HELP = `metaxray ${VERSION} — see what your photo carries, scrub it locally, prove it is gone.
-Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD.
+Zero upload. Formats: JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD, BMP, ICO.
 Finds GPS, serials, thumbnails, hidden bytes, C2PA/AI prompts, and
 tokens/keys/emails hiding in metadata (masked in the report).
 
@@ -238,7 +238,7 @@ export interface ListFsLike {
   stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
   realpath?(path: string): Promise<string>;
 }
-const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif|gif|tiff?|svg|mp4|m4v|mov|mp3|flac|wav|ogg|oga|opus|mkv|mka|mks|webm|pdf|avi|psd)$/i;
+const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif|gif|tiff?|svg|mp4|m4v|mov|mp3|flac|wav|ogg|oga|opus|mkv|mka|mks|webm|pdf|avi|psd|bmp|ico|cur)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'dist-cli']);
 export async function collectImageFiles(
   dir: string, fs: ListFsLike, maxFiles = MAX_CLI_FILES + 1,

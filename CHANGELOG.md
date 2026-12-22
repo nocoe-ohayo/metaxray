@@ -1,5 +1,21 @@
 # changelog
 
+## 1.16.0
+
+- au now. sun/next .au/.snd, annotation free-text field
+  between header and audio, trailing bytes past declared
+  size, partial frame at end of audio. secret scan on the
+  annotation, token in there gets caught.
+- scrub: header back to 24 bytes, annotation/trailing/
+  partial frame cut, audio byte for byte. dns. byte-swapped
+  stays byte-swapped. unknown data size (0xffffffff) kept
+  unknown + warned (trailing bytes are audio then). unknown
+  encoding kept whole + warned, no frame math i cant prove.
+  offset inside header / declared size past eof: refuses.
+- verified with a real ffmpeg au (its header is 32 bytes
+  with zero padding, annotation + token injected): scrubbed
+  to 24-byte header, framemd5 identical. 427 tests now.
+
 ## 1.15.0
 
 - pnm now. pbm/pgm/ppm/pam. comments anywhere whitespace

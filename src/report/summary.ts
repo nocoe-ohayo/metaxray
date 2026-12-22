@@ -41,7 +41,7 @@ export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
   const noun = r.format === 'mp4' || r.format === 'mov'
     || r.format === 'mkv' || r.format === 'webm' || r.format === 'avi' ? 'video'
-    : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'aiff' ? 'audio file'
+    : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' || r.format === 'aiff' || r.format === 'au' ? 'audio file'
     : r.format === 'pdf' ? 'document'
     : r.format === 'svg' || r.format === 'psd' || r.format === 'midi' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;

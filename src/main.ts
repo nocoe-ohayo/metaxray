@@ -203,8 +203,8 @@ $('sanitize').addEventListener('click', async () => {
       || inputReport.format === 'wav' || inputReport.format === 'ogg'
       || inputReport.format === 'mkv' || inputReport.format === 'webm'
       || inputReport.format === 'pdf' || inputReport.format === 'avi' || inputReport.format === 'psd' || inputReport.format === 'bmp'
-      || inputReport.format === 'ico' || inputReport.format === 'tga' || inputReport.format === 'aiff' || inputReport.format === 'midi' || inputReport.format === 'pnm') {
-    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF/AVI/PSD/BMP/ICO/TGA/AIFF/MIDI/PNM scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+      || inputReport.format === 'ico' || inputReport.format === 'tga' || inputReport.format === 'aiff' || inputReport.format === 'midi' || inputReport.format === 'pnm' || inputReport.format === 'au') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF/AVI/PSD/BMP/ICO/TGA/AIFF/MIDI/PNM/AU scrub is Mode A only (metadata cut, content bytes untouched).</p>';
     return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -280,6 +280,7 @@ $('export-img').addEventListener('click', () => {
     : outputMime === 'audio/aiff' ? 'aiff'
     : outputMime === 'audio/midi' ? 'mid'
     : outputMime === 'image/x-portable-anymap' ? 'pnm'
+    : outputMime === 'audio/basic' ? 'au'
     : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });

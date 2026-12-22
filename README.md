@@ -23,7 +23,7 @@ watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm. ok all of them
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -129,7 +129,17 @@ re-emitted, same values, comments have nowhere to live),
 p4 row pad bits zeroed, trailing junk cut. custom pam
 tupltype is rendering semantics, kept and tagged, not cut.
 truncated raster or duplicate pam width: scrub says no.
-420 tests. i test a lot because parser bug = leak still there.
+au: sun/next audio, older than wav. 24 byte header, then a
+free-text annotation field before the audio because the
+data-offset field says so. titles/comments live there,
+players skip it, nobody looks. cut. trailing stash past
+the declared size cut, partial frame at the end cut,
+audio byte for byte. byte-swapped dns. stays byte-swapped.
+data size unknown (streaming): kept unknown, but trailing
+bytes count as audio then, cant tell stash from sound,
+warned. unknown encoding kept whole, warned. offset lying:
+scrub says no.
+427 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

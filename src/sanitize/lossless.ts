@@ -23,6 +23,7 @@ import { planTgaScrub } from '../audit/formats/tga.js';
 import { planAiffScrub } from '../audit/formats/aiff.js';
 import { planMidiScrub } from '../audit/formats/midi.js';
 import { planPnmScrub } from '../audit/formats/pnm.js';
+import { planAuScrub } from '../audit/formats/au.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -166,7 +167,7 @@ export function sanitizeLossless(b: Uint8Array, opts: LosslessOptions = {}): Res
   const missing = again.value.findings.filter(
     (f) => f.key.startsWith('Missing'));
   const noImage = missing.length > 0 || damage.some((d) =>
-    /no movi|no merged image|no pixel|no icon|no COMM|no SSND|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
+    /no movi|no merged image|no pixel|no icon|no COMM|no SSND|no scan data|no IDAT|no IHDR|no image chunk|no mdat payload|no SOF|no image block|no complete image|no strip\/tile|no page IFD|no valid dimensions|invalid IHDR|no moov|no mdat|no svg root|no audio frames|no audio data|no fmt chunk|no data chunk|no audio packets|no tracks|no cluster|no catalog|no \/Pages/.test(d));
   if (noImage) {
     return err('MALFORMED', `scrub output has no image data left: ${damage.join('; ')}`);
   }
@@ -585,6 +586,13 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // Canonical header, comments/pam fields/trailing gone,
     // raster verbatim (ascii samples re-emitted same values).
     const plan = planPnmScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'au') {
+    // Annotation cut, header back to 24 bytes, audio verbatim.
+    const plan = planAuScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

@@ -22,6 +22,7 @@ import { parseTga, sniffTga } from './formats/tga.js';
 import { parseAiff, sniffAiff } from './formats/aiff.js';
 import { parseMidi, sniffMidi } from './formats/midi.js';
 import { parsePnm, sniffPnm } from './formats/pnm.js';
+import { parseAu, sniffAu } from './formats/au.js';
 import { residualScore } from './classifier.js';
 import { secretFindings } from './secrets.js';
 
@@ -58,6 +59,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
   const movie = mp4Format(b);
   if (movie) return movie;
   if (sniffSvg(b)) return 'svg';
+  if (sniffAu(b)) return 'au';
   if (sniffPnm(b)) return 'pnm';
   // TGA has no magic; last, after every format that does.
   if (sniffTga(b)) return 'tga';
@@ -66,7 +68,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
 export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<ParsedMedia> {
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
-  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD, BMP, ICO, TGA, AIFF, MIDI, or PNM file (magic bytes)');
+  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD, BMP, ICO, TGA, AIFF, MIDI, PNM, or AU file (magic bytes)');
   const parsed = f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
     : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
     : f === 'tiff' ? parseTiff(b) : f === 'svg' ? parseSvg(b)
@@ -75,7 +77,7 @@ export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<Par
     : f === 'wav' ? parseWav(b) : f === 'ogg' ? parseOgg(b)
     : f === 'mkv' || f === 'webm' ? parseMatroska(b, f)
     : f === 'pdf' ? parsePdf(b) : f === 'avi' ? parseAvi(b) : f === 'psd' ? parsePsd(b) : f === 'bmp' ? parseBmp(b)
-    : f === 'ico' ? parseIco(b) : f === 'tga' ? parseTga(b) : f === 'aiff' ? parseAiff(b) : f === 'midi' ? parseMidi(b) : f === 'pnm' ? parsePnm(b) : parseIsobmff(b); // heic | avif
+    : f === 'ico' ? parseIco(b) : f === 'tga' ? parseTga(b) : f === 'aiff' ? parseAiff(b) : f === 'midi' ? parseMidi(b) : f === 'pnm' ? parsePnm(b) : f === 'au' ? parseAu(b) : parseIsobmff(b); // heic | avif
   if (!parsed.ok) return parsed;
   // Secrets last, on top of whatever the format parser found, and
   // first in the list: a live token outranks a timestamp. This also

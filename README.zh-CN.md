@@ -21,7 +21,7 @@ npx metaxray photo.jpg
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
-mkv webm pdf avi psd bmp ico tga aiff midi pnm。行，全齐了。这次是真的。大概。
+mkv webm pdf avi psd bmp ico tga aiff midi pnm au。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -108,7 +108,15 @@ scrub 重建一个标准 header，光栅逐字节不变（ascii 采样
 重新输出，值一样，注释没地方躲），p4 每行的 pad bit
 清零，尾巴垃圾切掉。自定义 pam tupltype 是渲染语义，
 留着并打标，不切。光栅截断、pam 里两个 width：scrub 说不。
-420 个测试。测得多是因为解析器有 bug = 泄漏还在。
+au：sun/next 的音频，比 wav 还老。24 字节 header，后面
+跟着一个自由文本 annotation 字段，data-offset 指到哪
+音频才从哪开始。标题/注释就住那，播放器直接跳过，没人
+看。切。声明尺寸之外的尾巴切，结尾半帧切，音频逐字节
+不变。字节序反的 dns. 保持反着。data size 未知（流式）：
+保持未知，但那样尾巴字节算音频，分不清藏的东西和声音，
+会警告。不认识的 encoding 整段留、警告。offset 撒谎：
+scrub 说不。
+427 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

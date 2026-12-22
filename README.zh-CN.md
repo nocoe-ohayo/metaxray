@@ -22,7 +22,25 @@ prompt 还在里面的 AI png、c2pa jpeg、GPS 藏在 xmp 里的
 gif、带作者/公司/token 的 rtf。都在你标签页里现做，
 看它们被抓再被清掉：
 https://nocoe-ohayo.github.io/metaxray/?demo=1
-（?demo=ai、?demo=rtf、?demo=all 批量版，同一个意思）
+（?demo=ai、?demo=docx、?demo=all 批量版，同一个意思）
+
+真实输出，示例文件，节选：
+
+```text
+$ npx metaxray --scrub fake-photo.jpg fake-doc.docx
+ok   fake-photo.jpg — Don’t share this yet — it gives away more than the picture.
+     JPEG photo · 1×1 · 458 B · residual score 100/100 -> 0/100 after scrub
+     Secret inside: GitHub token: ghp_...(40 chars) - in tag Comment
+     Location (GPS): 37.775000, 122.419444 (EXIF) · 7 GPS fields aggregated
+     Hidden trailing bytes: 21 bytes: TRAILING-FAKE-PAYLOAD
+     scrubbed -> clean/fake-photo.sanitized.jpg (removed: APP1, APP1, COM, TRAILING; high-risk cleared: true)
+ok   fake-doc.docx — Don’t share this yet — it gives away more than the picture.
+     DOCX document · 5.8 KiB · residual score 100/100 -> 0/100 after scrub
+     Secret inside: GitHub token: ghp_...(40 chars) - in tag Comment
+     Author: revision/comment author in word/comments.xml: Fake Author
+     Free text: external file reference: file:///C:/Users/fake/Documents/Normal.dotm
+```
+
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx

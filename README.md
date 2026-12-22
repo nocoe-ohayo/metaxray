@@ -23,7 +23,25 @@ fake token, ai png with the prompt still in it, c2pa jpeg,
 gif with gps in the xmp, rtf with author/company/token.
 made in your tab, watch them get caught then scrubbed.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
-(?demo=ai, ?demo=rtf, ?demo=all for the batch, same idea)
+(?demo=ai, ?demo=docx, ?demo=all for the batch, same idea)
+
+real output, demo samples, trimmed:
+
+```text
+$ npx metaxray --scrub fake-photo.jpg fake-doc.docx
+ok   fake-photo.jpg — Don’t share this yet — it gives away more than the picture.
+     JPEG photo · 1×1 · 458 B · residual score 100/100 -> 0/100 after scrub
+     Secret inside: GitHub token: ghp_...(40 chars) - in tag Comment
+     Location (GPS): 37.775000, 122.419444 (EXIF) · 7 GPS fields aggregated
+     Hidden trailing bytes: 21 bytes: TRAILING-FAKE-PAYLOAD
+     scrubbed -> clean/fake-photo.sanitized.jpg (removed: APP1, APP1, COM, TRAILING; high-risk cleared: true)
+ok   fake-doc.docx — Don’t share this yet — it gives away more than the picture.
+     DOCX document · 5.8 KiB · residual score 100/100 -> 0/100 after scrub
+     Secret inside: GitHub token: ghp_...(40 chars) - in tag Comment
+     Author: revision/comment author in word/comments.xml: Fake Author
+     Free text: external file reference: file:///C:/Users/fake/Documents/Normal.dotm
+```
+
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx

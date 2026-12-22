@@ -1,5 +1,15 @@
 # changelog
 
+## 1.20.0
+
+- docs/launch.md: launch drafts in my voice, different
+  per platform (x, show hn, reddit, product hunt,
+  v2ex/掘金, shorts script). drafts only, nothing posted.
+- readme first screen gets real cli output from the demo
+  samples (photo + docx, 100 -> 0), en + zh. trimmed,
+  but every line is from an actual run.
+  455 tests, same as 1.19.0.
+
 ## 1.19.0
 
 - docx/xlsx/pptx/epub/odt/ods/odp now. office docs are

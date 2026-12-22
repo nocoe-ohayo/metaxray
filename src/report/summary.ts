@@ -39,7 +39,8 @@ const tagValue = (r: AuditReport, ...keys: string[]): string | undefined =>
 
 export function summarizeReport(r: AuditReport): PlainSummary {
   const dims = r.dimensions ? ` · ${r.dimensions.width}×${r.dimensions.height}` : '';
-  const noun = r.format === 'mp4' || r.format === 'mov' ? 'video'
+  const noun = r.format === 'mp4' || r.format === 'mov'
+    || r.format === 'mkv' || r.format === 'webm' ? 'video'
     : r.format === 'mp3' || r.format === 'flac' || r.format === 'wav' || r.format === 'ogg' ? 'audio file'
     : r.format === 'svg' ? 'file' : 'photo';
   const fileLine = `${formatLabel(r.format)} ${noun}${dims} · ${humanBytes(r.byte_size)}`;

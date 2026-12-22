@@ -20,8 +20,8 @@ npx metaxray photo.jpg
 也可以直接打开这个点示例。假 GPS + 假 token，看它被抓：
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
-jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg。
-行，全齐了。这次是真的。大概。
+jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
+mkv webm。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -43,7 +43,14 @@ ogg：vorbis/opus/theora/speex/flac-in-ogg 都行。tags 包换成
 crc 重算，音频包逐字节不变，granule 还在原位所以拖进度条
 没事。页 crc 撒谎、多路复用流、不认识的 codec：scrub 直接
 说不，不猜。一首接一首的 chained 没问题。
-328 个测试。测得多是因为解析器有 bug = 泄漏还在。
+mkv/webm：标题、muxing/writing app（编码器加版本号）、日期、
+segment uuid、轨道名、tags（歌手/注释/location gps）、附件、
+章节名，全切。元数据元素原地换成等长的 Void 元素，cues 和
+seekhead 的偏移不动，cluster 字节不变。照样能播，拖进度条
+也没事。章节一起没，名字也是元数据，抱歉。
+尺寸撒谎串到兄弟元素、或者 cluster 里有垃圾分不清是藏的东西
+还是帧：scrub 直接说不，不猜。
+349 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

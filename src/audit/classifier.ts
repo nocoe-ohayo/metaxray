@@ -12,9 +12,9 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // (EXIF GPS IFD, XMP GPS, GPS text/©xyz) into ONE aggregated finding
   // whose severity depends on whether real coordinates are present.
   { re: /(XxeDoctype|EntityDeclaration)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub removes the DOCTYPE; never open it in a parser that resolves external entities' },
-  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
-  { re: /(DateTime|CreateDate|ModifyDate|OffsetTime|Creation|tIME)/i, ruleId: 'META-TIME-003', severity: 'MEDIUM', remediation: 'Strip metadata segments' },
-  { re: /(Make|Model|Software|Lens|MakerNote|Firmware|VP8X-EXIF-flag)/i, ruleId: 'META-DEV-004', severity: 'MEDIUM', remediation: 'Strip EXIF (either mode)' },
+  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner|UUID|TrackUID|ISRC)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
+  { re: /(DateTime|CreateDate|ModifyDate|OffsetTime|Creation|tIME|DateUTC)/i, ruleId: 'META-TIME-003', severity: 'MEDIUM', remediation: 'Strip metadata segments' },
+  { re: /(Make|Model|Software|Lens|MakerNote|Firmware|VP8X-EXIF-flag|MuxingApp|WritingApp)/i, ruleId: 'META-DEV-004', severity: 'MEDIUM', remediation: 'Strip EXIF (either mode)' },
   { re: /(XMP|CreatorTool|DocumentID|InstanceID|History|XMLPacket|IPTC|PhotoshopIRB)/i, ruleId: 'META-XMP-005', severity: 'MEDIUM', remediation: 'Drop XMP packet/chunk' },
   { re: /Thumbnail/i, ruleId: 'META-THUMB-006', severity: 'MEDIUM', remediation: 'Strip embedded thumbnail' },
   { re: /(ICC|iCCP)/i, ruleId: 'META-ICC-007', severity: 'LOW', remediation: 'Drop ICC profile (may shift colors)' },
@@ -23,11 +23,11 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // Mode A deletes it, so report it (LOW) too.
   { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit|SvgDoctype)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
   // Empty ID3 tag shell: no fields leaked, but scrub cuts it, so report it.
-  { re: /^(ID3v1Tag|ID3v2Tag)$/, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip the empty ID3 tag' },
+  { re: /^(ID3v1Tag|ID3v2Tag|Tags|Attachments|Chapters)$/, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip the empty metadata carrier' },
   // CRC 对不上 = 内容不可信，不能当干净文件放行
   { re: /^CrcMismatch/, ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH', remediation: 'Scrub rewrites chunk CRCs; verify image decodes' },
   // Free text is where people paste addresses, names and serials by hand.
-  { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad|PlainText|ApplicationExtension|UnknownExtension|UnknownTiffTag|DuplicateTiffTag|HostComputer|DocumentName|PageName|HandlerName|QuickTimeKey|SvgMetadata|EditorAttribute|SvgProcessingInstruction|UnknownFrame|PrivateFrame|UserText|JunkBytes|Lyrics|Album|Genre|ApeTag|Popularimeter|EmbeddedObject)/i,
+  { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad|PlainText|ApplicationExtension|UnknownExtension|UnknownTiffTag|DuplicateTiffTag|HostComputer|DocumentName|PageName|HandlerName|QuickTimeKey|SvgMetadata|EditorAttribute|SvgProcessingInstruction|UnknownFrame|PrivateFrame|UserText|JunkBytes|Lyrics|Album|Genre|ApeTag|Popularimeter|EmbeddedObject|UnknownElement|TrackName|ChapterName|FileName|Filename|CodecName)/i,
     ruleId: 'META-TEXT-009', severity: 'MEDIUM', remediation: 'Strip free-text / unknown metadata carriers' },
 ];
 
@@ -36,6 +36,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
 // them would make a clean 0-score re-audit impossible.
 const BENIGN_KEYS = new Set([
   'Brand', 'Rotation', 'Orientation', 'ImageWidth', 'ImageLength',
+  'Duration', 'Bitrate',
   'ExifIFD', 'InteropIFD', 'SubIFDs',
 ]);
 

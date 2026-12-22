@@ -12,7 +12,7 @@ export const err = (code: AuditError['code'], message: string, offset?: number):
   offset === undefined ? { ok: false, error: { code, message } } : { ok: false, error: { code, message, offset } };
 
 export type Format = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'gif' | 'tiff'
-  | 'svg' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'ogg';
+  | 'svg' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'ogg' | 'mkv' | 'webm';
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type RuleId =
   | 'META-GPS-001' | 'META-ID-002' | 'META-TIME-003' | 'META-DEV-004'
@@ -195,10 +195,11 @@ export const formatLabel = (f: Format): string =>
   : f === 'avif' ? 'AVIF' : f === 'gif' ? 'GIF' : f === 'tiff' ? 'TIFF'
   : f === 'svg' ? 'SVG' : f === 'mp4' ? 'MP4' : f === 'mov' ? 'MOV'
   : f === 'mp3' ? 'MP3' : f === 'flac' ? 'FLAC' : f === 'wav' ? 'WAV'
-  : f === 'ogg' ? 'OGG' : 'HEIC';
+  : f === 'ogg' ? 'OGG' : f === 'mkv' ? 'MKV' : f === 'webm' ? 'WebM' : 'HEIC';
 export const formatMime = (f: Format): string =>
   f === 'svg' ? 'image/svg+xml' : f === 'mp4' ? 'video/mp4'
   : f === 'mov' ? 'video/quicktime' : f === 'mp3' ? 'audio/mpeg' : f === 'flac' ? 'audio/flac'
   : f === 'wav' ? 'audio/wav' : f === 'ogg' ? 'audio/ogg'
+  : f === 'mkv' ? 'video/x-matroska' : f === 'webm' ? 'video/webm'
   : `image/${f}`;
 export const formatExtension = (f: Format): string => (f === 'jpeg' ? 'jpg' : f);

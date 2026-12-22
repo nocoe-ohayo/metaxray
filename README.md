@@ -22,8 +22,8 @@ or just open this and click the sample. fake gps + fake token,
 watch it get caught.
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
-jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg.
-ok all of them now. really this time. probably.
+jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
+mkv webm. ok all of them now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
 chunk offsets dont move and video still plays.
@@ -49,7 +49,15 @@ stream re-paged with fresh crcs, audio packets byte for byte,
 granules stay where they were so seeking still works. page crc
 lying, multiplexed streams, codec i dont know: scrub says no
 instead of guessing. chained songs (one after another) fine.
-328 tests. i test a lot because parser bug = leak still there.
+mkv/webm: title, muxing/writing app (encoder + version), date,
+segment uuid, track names, tags (artist/comment/location gps),
+attachments, chapter names, all cut. metadata elements become
+same-length Void elements in place, so cues/seekhead offsets
+never move and cluster bytes dont change. still plays, seeking
+still works. chapters go too, names are metadata, sorry.
+size lying into its siblings, or garbage inside a cluster where
+stash and frames look the same: scrub says no instead of guessing.
+349 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

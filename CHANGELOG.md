@@ -1,5 +1,23 @@
 # changelog
 
+## 1.7.0
+
+- mkv/webm now. title, muxing/writing app, dateutc, segment
+  uuid/filename, track names + uids, tags (artist/comment/
+  encoder, location tag counts as gps), attachments, chapter
+  names. secret scan runs on all of it, attachment data included.
+- scrub swaps metadata elements for same-length Void in place:
+  cues/seekhead offsets never move, cluster bytes dont change,
+  trackuid zeroed (mandatory element, cant just delete it),
+  crc-32 over a touched scope voided, untouched scopes keep
+  theirs. unknown-size segment/cluster (live recordings) fine,
+  tags after the cluster caught. tested with real ffmpeg
+  mkv/webm/opus+subtitle files, decoded frames identical after,
+  seeking still works.
+- size lying into its siblings / garbage inside a cluster:
+  scrub refuses instead of guessing. truncated tail still
+  scrubs. 349 tests now.
+
 ## 1.6.0
 
 - ogg now. vorbis/opus/theora/speex/flac-in-ogg: comment tags,

@@ -59,6 +59,9 @@ export function structuralDamage(p: ParsedMedia): string[] {
     if (!kinds.has('OGG-AUDIO')) out.push('OGG: no audio packets');
   } else if (p.format === 'mp3' || p.format === 'flac') {
     if (!kinds.has('AUDIO')) out.push(`${p.format.toUpperCase()}: no audio frames`);
+  } else if (p.format === 'mkv' || p.format === 'webm') {
+    if (!kinds.has('Tracks')) out.push(`${p.format.toUpperCase()}: no tracks`);
+    if (!kinds.has('Cluster')) out.push(`${p.format.toUpperCase()}: no cluster`);
   } else if (p.format === 'mp4' || p.format === 'mov') {
     if (!kinds.has('moov')) out.push(`${p.format.toUpperCase()}: no moov`);
     if (!kinds.has('mdat') && !kinds.has('moof')) {

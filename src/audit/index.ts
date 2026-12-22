@@ -12,6 +12,7 @@ import { parseMp3, sniffMp3 } from './formats/mp3.js';
 import { parseFlac, sniffFlac } from './formats/flac.js';
 import { parseWav, sniffWav } from './formats/wav.js';
 import { parseOgg, sniffOgg } from './formats/ogg.js';
+import { parseMatroska, matroskaFormat } from './formats/matroska.js';
 import { residualScore } from './classifier.js';
 import { secretFindings } from './secrets.js';
 
@@ -32,6 +33,8 @@ export function sniffFormat(b: Uint8Array): Format | null {
   // which codec/format it is (avif/avis -> AVIF, never HEIC).
   const heif = isobmffFormat(b);
   if (heif) return heif;
+  const matroska = matroskaFormat(b);
+  if (matroska) return matroska;
   if (sniffOgg(b)) return 'ogg';
   if (sniffWav(b)) return 'wav';
   if (sniffFlac(b)) return 'flac';
@@ -44,13 +47,14 @@ export function sniffFormat(b: Uint8Array): Format | null {
 export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<ParsedMedia> {
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
-  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, or OGG file (magic bytes)');
+  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, or WebM file (magic bytes)');
   const parsed = f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
     : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
     : f === 'tiff' ? parseTiff(b) : f === 'svg' ? parseSvg(b)
     : f === 'mp4' || f === 'mov' ? parseMp4(b, f)
     : f === 'mp3' ? parseMp3(b) : f === 'flac' ? parseFlac(b)
-    : f === 'wav' ? parseWav(b) : f === 'ogg' ? parseOgg(b) : parseIsobmff(b); // heic | avif
+    : f === 'wav' ? parseWav(b) : f === 'ogg' ? parseOgg(b)
+    : f === 'mkv' || f === 'webm' ? parseMatroska(b, f) : parseIsobmff(b); // heic | avif
   if (!parsed.ok) return parsed;
   // Secrets last, on top of whatever the format parser found, and
   // first in the list: a live token outranks a timestamp. This also

@@ -1,5 +1,21 @@
 # changelog
 
+## 1.6.0
+
+- ogg now. vorbis/opus/theora/speex/flac-in-ogg: comment tags,
+  vendor/encoder strings, cover art hiding in
+  METADATA_BLOCK_PICTURE, non-zero padding after the comments,
+  garbage bytes between pages. secret scan runs on all of it.
+- scrub swaps the tags packet for an empty one and re-pages the
+  stream: same serial, sequence renumbered, page crcs redone,
+  audio packets byte for byte, granule positions kept on the
+  packets they belong to (getting that wrong trims real samples,
+  pcm hash caught it). tested with real ffmpeg vorbis/opus/
+  flac-in-ogg, decoded pcm identical after, chained too.
+- page crc mismatch / multiplexed streams / unknown codec:
+  audit flags it, scrub refuses instead of laundering corrupt
+  data into a clean-looking file. 328 tests now.
+
 ## 1.5.0
 
 - wav now. list info, bext (originator/umid/origination date +

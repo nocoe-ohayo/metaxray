@@ -1,6 +1,6 @@
 {
   "name": "metaxray",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "check what your photos leak (gps, tokens hiding in metadata, etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
@@ -43,7 +43,10 @@
     "rf64",
     "id3",
     "secret-scanning",
-    "credentials"
+    "credentials",
+    "ogg",
+    "opus",
+    "vorbis"
   ],
   "type": "module",
   "bin": {

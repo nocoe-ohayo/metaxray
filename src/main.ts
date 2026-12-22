@@ -200,8 +200,8 @@ $('sanitize').addEventListener('click', async () => {
     extra = `Removed: ${removedSegments.join(', ') || 'nothing'}`;
   } else if (inputReport.format === 'svg' || inputReport.format === 'mp4'
       || inputReport.format === 'mov' || inputReport.format === 'mp3' || inputReport.format === 'flac'
-      || inputReport.format === 'wav') {
-    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+      || inputReport.format === 'wav' || inputReport.format === 'ogg') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG scrub is Mode A only (metadata cut, content bytes untouched).</p>';
     return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -266,7 +266,7 @@ $('export-img').addEventListener('click', () => {
     : outputMime === 'video/mp4' ? 'mp4'
     : outputMime === 'video/quicktime' ? 'mov'
     : outputMime === 'audio/mpeg' ? 'mp3' : outputMime === 'audio/flac' ? 'flac'
-    : outputMime === 'audio/wav' ? 'wav'
+    : outputMime === 'audio/wav' ? 'wav' : outputMime === 'audio/ogg' ? 'ogg'
     : outputMime.replace('image/', '');
   download(output as BlobPart, `sanitized.${ext}`, outputMime);
 });

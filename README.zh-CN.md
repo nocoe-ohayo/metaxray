@@ -20,7 +20,8 @@ npx metaxray photo.jpg
 也可以直接打开这个点示例。假 GPS + 假 token，看它被抓：
 https://nocoe-ohayo.github.io/metaxray/?demo=1
 
-jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav。行，全齐了。
+jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg。
+行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -37,7 +38,12 @@ ixml/axml（project/scene/take，有时候还有 gps）、塞在 chunk
 字节不变，照样能听。rf64 还是 rf64，ds64 尺寸会修好。
 data 尺寸撒谎、或者录音没 finalize 留了个占位尺寸：scrub
 直接说不，不猜音频在哪结束。先把文件 finalize 了 bro。
-314 个测试。测得多是因为解析器有 bug = 泄漏还在。
+ogg：vorbis/opus/theora/speex/flac-in-ogg 都行。tags 包换成
+空包，METADATA_BLOCK_PICTURE 里的封面也一起没，流重新分页、
+crc 重算，音频包逐字节不变，granule 还在原位所以拖进度条
+没事。页 crc 撒谎、多路复用流、不认识的 codec：scrub 直接
+说不，不猜。一首接一首的 chained 没问题。
+328 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

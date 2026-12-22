@@ -1,5 +1,32 @@
 # changelog
 
+## 1.21.0
+
+- exr now. header attributes are the diary: owner, comments,
+  capDate/utcOffset, preview thumbnail, idManifest,
+  worldToCamera/worldToNDC, camera attrs (focus/expTime/
+  aperture/isoSpeed), framesPerSecond, writer, and any
+  custom attribute the pipeline wrote. longitude/latitude/
+  altitude feed the same gps finding as exif, labelled (EXR)
+  not (EXIF). secret scan on all of it, token in comments
+  caught. channel reserved bytes reported too.
+- scrub keeps a rendering whitelist verbatim (channels,
+  compression, data/display windows, lineOrder, pixel aspect,
+  screen window, tiles, chromaticities, adoptedNeutral,
+  whiteLuminance, envmap, gamma), drops every other
+  attribute, rewrites the chunk offset table, copies pixel
+  chunks byte for byte in table order. gaps between chunks
+  and trailing bytes are not copied. channel/layer names
+  stay (structure). multi-part/deep: first part header
+  audited only, scrub refuses. chunk offset into header/
+  table, overlapping chunks, chunk y/tile lying, duplicate
+  attributes/channels, unknown compression: scrub refuses.
+- cli --help format list was stale (stopped at ico), fixed.
+- verified with real ffmpeg exr (none/rle/zip16, half):
+  owner/gps/token injected, scrubbed to 0, framemd5 of the
+  decoded pixels identical before/after. tiled is synthetic
+  tests only, ffmpeg cant write tiled. 464 tests now.
+
 ## 1.20.0
 
 - docs/launch.md: launch drafts in my voice, different

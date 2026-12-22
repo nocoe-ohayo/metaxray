@@ -12,7 +12,7 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // (EXIF GPS IFD, XMP GPS, GPS text/©xyz) into ONE aggregated finding
   // whose severity depends on whether real coordinates are present.
   { re: /(XxeDoctype|EntityDeclaration)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub removes the DOCTYPE; never open it in a parser that resolves external entities' },
-  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner|Company|RevisionId|UUID|TrackUID|ISRC|DocumentID|AnnotID)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
+  { re: /(SerialNumber|ImageUniqueID|UniqueFileID|Artist|Author|Composer|Copyright|Owner|Company|RevisionId|UUID|TrackUID|ISRC|DocumentID|AnnotID|CameraPosition)/i, ruleId: 'META-ID-002', severity: 'HIGH', remediation: 'Strip EXIF/XMP (either mode)' },
   { re: /(DateTime|CreateDate|ModifyDate|ModDate|OffsetTime|Creation|tIME|DateUTC|SmpteOffset)/i, ruleId: 'META-TIME-003', severity: 'MEDIUM', remediation: 'Strip metadata segments' },
   { re: /(Make|Model|Software|Lens|MakerNote|Firmware|VP8X-EXIF-flag|MuxingApp|WritingApp|^Creator$|^Producer$)/i, ruleId: 'META-DEV-004', severity: 'MEDIUM', remediation: 'Strip EXIF (either mode)' },
   { re: /(XMP|CreatorTool|DocumentID|InstanceID|History|XMLPacket|IPTC|PhotoshopIRB)/i, ruleId: 'META-XMP-005', severity: 'MEDIUM', remediation: 'Drop XMP packet/chunk' },
@@ -96,10 +96,14 @@ function gpsFinding(tags: Tag[]): Finding {
   // pair only. Parse the DMS fields too, always: a duplicate/second
   // GPS IFD with real coordinates behind a first 0,0 pair used to
   // audit LOW because the decimal pair short-circuited the rest.
-  const exifLats = byKey('GPSLatitudeDecimal').map((t) => num(t.value));
-  const exifLons = byKey('GPSLongitudeDecimal').map((t) => num(t.value));
-  for (let i = 0; i < Math.max(exifLats.length, exifLons.length); i++) {
-    pairs.push({ lat: exifLats[i] ?? undefined, lon: exifLons[i] ?? undefined, source: 'EXIF' });
+  const decLats = byKey('GPSLatitudeDecimal');
+  const decLons = byKey('GPSLongitudeDecimal');
+  for (let i = 0; i < Math.max(decLats.length, decLons.length); i++) {
+    pairs.push({
+      lat: decLats[i] ? num(decLats[i]!.value) ?? undefined : undefined,
+      lon: decLons[i] ? num(decLons[i]!.value) ?? undefined : undefined,
+      source: decLats[i]?.source ?? decLons[i]?.source ?? 'EXIF',
+    });
   }
   const latRefs = byKey('GPSLatitudeRef');
   const lonRefs = byKey('GPSLongitudeRef');

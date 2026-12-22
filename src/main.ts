@@ -235,8 +235,8 @@ $('sanitize').addEventListener('click', async () => {
       || inputReport.format === 'mkv' || inputReport.format === 'webm'
       || inputReport.format === 'pdf' || inputReport.format === 'avi' || inputReport.format === 'psd' || inputReport.format === 'bmp'
       || inputReport.format === 'ico' || inputReport.format === 'tga' || inputReport.format === 'aiff' || inputReport.format === 'midi' || inputReport.format === 'pnm' || inputReport.format === 'au' || inputReport.format === 'rtf'
-      || inputReport.format === 'docx' || inputReport.format === 'xlsx' || inputReport.format === 'pptx' || inputReport.format === 'epub' || inputReport.format === 'odt' || inputReport.format === 'ods' || inputReport.format === 'odp') {
-    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF/AVI/PSD/BMP/ICO/TGA/AIFF/MIDI/PNM/AU/RTF/DOCX/XLSX/PPTX/EPUB/ODF scrub is Mode A only (metadata cut, content bytes untouched).</p>';
+      || inputReport.format === 'exr' || inputReport.format === 'docx' || inputReport.format === 'xlsx' || inputReport.format === 'pptx' || inputReport.format === 'epub' || inputReport.format === 'odt' || inputReport.format === 'ods' || inputReport.format === 'odp') {
+    el.innerHTML += '<p class="warn">Mode B re-encode is for raster photos. SVG/MP4/MOV/MP3/FLAC/WAV/OGG/MKV/WebM/PDF/AVI/PSD/BMP/ICO/TGA/AIFF/MIDI/PNM/AU/RTF/DOCX/XLSX/PPTX/EPUB/ODF/EXR scrub is Mode A only (metadata cut, content bytes untouched).</p>';
     return;
   } else {
     const mime = inputReport.format === 'png' ? 'image/png' : inputReport.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -313,6 +313,7 @@ $('export-img').addEventListener('click', () => {
     : outputMime === 'audio/midi' ? 'mid'
     : outputMime === 'image/x-portable-anymap' ? 'pnm'
     : outputMime === 'audio/basic' ? 'au'
+    : outputMime === 'image/x-exr' ? 'exr'
     : outputMime === 'application/rtf' ? 'rtf'
     : outputMime.includes('wordprocessingml') ? 'docx'
     : outputMime.includes('spreadsheetml') ? 'xlsx'

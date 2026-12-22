@@ -1,6 +1,6 @@
 {
   "name": "metaxray",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "description": "check what your photos leak (gps, tokens hiding in metadata, etc) and scrub it, runs in browser",
   "license": "MIT",
   "author": "nocoe",
@@ -79,7 +79,9 @@
     "epub",
     "odf",
     "odt",
-    "office"
+    "office",
+    "exr",
+    "openexr"
   ],
   "type": "module",
   "bin": {

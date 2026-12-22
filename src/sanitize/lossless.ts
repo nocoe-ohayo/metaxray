@@ -26,6 +26,7 @@ import { planPnmScrub } from '../audit/formats/pnm.js';
 import { planAuScrub } from '../audit/formats/au.js';
 import { planRtfScrub } from '../audit/formats/rtf.js';
 import { planZipDocScrub } from '../audit/formats/zipdoc.js';
+import { planExrScrub } from '../audit/formats/exr.js';
 import type { Segment } from '../types.js';
 
 export interface LosslessOptions {
@@ -614,6 +615,15 @@ function scrubInner(b: Uint8Array, opts: LosslessOptions = {}): Result<LosslessR
     // props emptied, comments/customXml/embeddings dropped,
     // author/date/rsid attrs out of the body xml.
     const plan = planZipDocScrub(b);
+    if (!plan.ok) return plan;
+    return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
+                warnings: [...warnings, ...plan.value.warnings] });
+  }
+  if (p.format === 'exr') {
+    // Rendering-whitelist header attributes stay verbatim,
+    // every other attribute drops, chunk offset table is
+    // rewritten and pixel chunks copied byte for byte.
+    const plan = planExrScrub(b);
     if (!plan.ok) return plan;
     return ok({ bytes: plan.value.bytes, removedSegments: plan.value.removed,
                 warnings: [...warnings, ...plan.value.warnings] });

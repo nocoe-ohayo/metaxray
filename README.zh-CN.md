@@ -44,7 +44,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp。行，全齐了。这次是真的。大概。
+pptx epub odt ods odp exr。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -157,7 +157,18 @@ settings 里的 rsid+附加模板、正文 xml 里散落的修订作者/日期
 清洗重建 zip，保留条目的压缩字节逐字节不变，元数据部件清空
 或删掉并清理引用，正文不变。普通 .zip 我不认，只认能叫出
 名字的文档。加密/crc 说谎/中央目录和本地头对不上：拒绝清洗。
-455 个测试。测得多是因为解析器有 bug = 泄漏还在。
+exr：渲染文件泄在 header 属性里。owner、comments、
+capDate、preview 缩略图、idManifest、worldToCamera（相机
+当时站哪），还有 longitude/latitude/altitude，那就是换了
+float 写法的 gps。管线自己写的自定义属性也算，writer、
+农场路径，什么都有。清洗只留渲染白名单逐字节（channels、
+窗口、compression、chromaticities、gamma），其他属性全
+丢，chunk 偏移表重写，像素 chunk 逐字节复制。chunk 之间
+的 gap 和尾巴垃圾不复制。channel/图层名留着，那是结构，
+改名合成就坏了。multi-part/deep：只查第一个 header，
+scrub 说不。chunk 偏移指回 header、chunk 互相重叠、属性
+重复：scrub 说不。
+464 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

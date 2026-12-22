@@ -25,6 +25,7 @@ import { parsePnm, sniffPnm } from './formats/pnm.js';
 import { parseAu, sniffAu } from './formats/au.js';
 import { parseRtf, sniffRtf } from './formats/rtf.js';
 import { parseZipDoc, sniffZipDoc } from './formats/zipdoc.js';
+import { parseExr, sniffExr } from './formats/exr.js';
 import { residualScore } from './classifier.js';
 import { secretFindings } from './secrets.js';
 
@@ -64,6 +65,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
   if (sniffRtf(b)) return 'rtf';
   const zipdoc = sniffZipDoc(b);
   if (zipdoc) return zipdoc;
+  if (sniffExr(b)) return 'exr';
   if (sniffAu(b)) return 'au';
   if (sniffPnm(b)) return 'pnm';
   // TGA has no magic; last, after every format that does.
@@ -73,7 +75,7 @@ export function sniffFormat(b: Uint8Array): Format | null {
 export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<ParsedMedia> {
   if (b.byteLength > maxBytes) return err('TOO_LARGE', `File exceeds ${maxBytes} byte limit`);
   const f = sniffFormat(b);
-  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD, BMP, ICO, TGA, AIFF, MIDI, PNM, AU, RTF, DOCX, XLSX, PPTX, EPUB, or ODF file (magic bytes)');
+  if (!f) return err('UNKNOWN_FORMAT', 'Not a JPEG, PNG, WebP, HEIC, AVIF, GIF, TIFF, SVG, MP4, MOV, MP3, FLAC, WAV, OGG, MKV, WebM, PDF, AVI, PSD, BMP, ICO, TGA, AIFF, MIDI, PNM, AU, RTF, DOCX, XLSX, PPTX, EPUB, ODF, or EXR file (magic bytes)');
   const parsed = f === 'jpeg' ? parseJpeg(b) : f === 'png' ? parsePng(b)
     : f === 'webp' ? parseWebp(b) : f === 'gif' ? parseGif(b)
     : f === 'tiff' ? parseTiff(b) : f === 'svg' ? parseSvg(b)
@@ -83,6 +85,7 @@ export function parseMedia(b: Uint8Array, maxBytes = MAX_FILE_BYTES): Result<Par
     : f === 'mkv' || f === 'webm' ? parseMatroska(b, f)
     : f === 'pdf' ? parsePdf(b) : f === 'avi' ? parseAvi(b) : f === 'psd' ? parsePsd(b) : f === 'bmp' ? parseBmp(b)
     : f === 'ico' ? parseIco(b) : f === 'tga' ? parseTga(b) : f === 'aiff' ? parseAiff(b) : f === 'midi' ? parseMidi(b) : f === 'pnm' ? parsePnm(b) : f === 'au' ? parseAu(b) : f === 'rtf' ? parseRtf(b)
+    : f === 'exr' ? parseExr(b)
     : f === 'docx' || f === 'xlsx' || f === 'pptx' || f === 'epub' || f === 'odt' || f === 'ods' || f === 'odp' ? parseZipDoc(b) : parseIsobmff(b); // heic | avif
   if (!parsed.ok) return parsed;
   // Secrets last, on top of whatever the format parser found, and

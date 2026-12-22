@@ -45,7 +45,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp. ok all of them
+pptx epub odt ods odp exr. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -184,7 +184,20 @@ metadata parts emptied or dropped with their refs cleaned,
 body text same. plain .zip i dont claim, only documents i
 can name. encrypted / crc lying / central-vs-local disagree:
 scrub says no.
-455 tests. i test a lot because parser bug = leak still there.
+exr: render files leak in header attributes. owner, comments,
+capDate, preview thumbnail, idManifest, worldToCamera (where
+the camera stood), and longitude/latitude/altitude are just
+gps with float spelling. custom pipeline attributes too,
+writer, farm paths, whatever. scrub keeps a rendering
+whitelist verbatim (channels, windows, compression,
+chromaticities, gamma), drops every other attribute, rewrites
+the chunk offset table, copies pixel chunks byte for byte.
+gaps between chunks and trailing junk dont get copied.
+channel/layer names stay, they are structure, renaming them
+breaks compositing. multi-part/deep: first header audited,
+scrub says no. chunk offset pointing into the header, chunks
+overlapping, duplicate attributes: scrub says no.
+464 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

@@ -45,7 +45,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr wma wmv asf hdr. ok all of them
+pptx epub odt ods odp exr wma wmv asf hdr jxl. ok all of them
 now. really this time. probably.
 svg: metadata/title/desc/comments cut, script and drawing stay.
 mp4/mov: gps in udta/meta cut, boxes renamed free + zeroed, so
@@ -225,7 +225,23 @@ last scanline gets found and cut. pixels byte for byte.
 flat data with a 1,1,1,count pixel: old-style rle and a
 near-black pixel look identical, scrub says no instead of
 guessing where the image ends.
-479 tests. i test a lot because parser bug = leak still there.
+jxl: jpeg xl container is boxes, diary included. Exif box
+(gps/serial/thumbnail), xml box (xmp), brob (same stuff
+brotli-compressed, token inside invisible to a raw scan),
+uuid/unknown/free padding. and jbrd, the nasty one: jpeg
+reconstruction data rebuilds your original .jpg byte for
+byte, metadata and all. converted photo, original baggage.
+scrub rebuilds whitelist only: signature/ftyp canonical,
+jxll, codestream boxes verbatim, verified c2pa jumb only if
+you keep provenance. jxli frame index goes (its offsets
+would lie after the drop), jhgm gain map goes too, hdr
+rendering may change, sorry. naked codestream (no
+container) passes through untouched, nothing to cut.
+icc/orientation/channel names live inside the codestream,
+rendering data, kept and warned, not audited. box size
+lying before the codestream is complete, jxlp pieces out
+of order or never marked last: scrub says no.
+488 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

@@ -44,7 +44,7 @@ ok   fake-doc.docx — Don’t share this yet — it gives away more than the pi
 
 jpeg png webp heic avif gif tiff svg mp4 mov mp3 flac wav ogg
 mkv webm pdf avi psd bmp ico tga aiff midi pnm au rtf docx xlsx
-pptx epub odt ods odp exr wma wmv asf hdr。行，全齐了。这次是真的。大概。
+pptx epub odt ods odp exr wma wmv asf hdr jxl。行，全齐了。这次是真的。大概。
 svg：metadata/title/desc/注释切掉，脚本和图本身留着。
 mp4/mov：udta/meta 里的 GPS 切掉，box 改名 free 再清零，
 chunk 偏移不动，视频照样能播。
@@ -191,7 +191,20 @@ PRIMARIES、GAMMA，数字验过），注释/software/未知变量
 切掉。像素逐字节不变。flat 数据里有 1,1,1,count 像素：
 老式 rle 和近黑像素长得一模一样，scrub 说不，不猜图像
 在哪结束。
-479 个测试。测得多是因为解析器有 bug = 泄漏还在。
+jxl：jpeg xl 容器就是一堆 box，日记也在里面。Exif box
+（gps/序列号/缩略图）、xml box（xmp）、brob（同样的东西
+brotli 压过，token 藏里面原始扫描看不见）、uuid/未知/
+free 填充。还有 jbrd，最阴的：jpeg 重建数据能把你原来
+的 .jpg 逐字节重建出来，元数据全在。照片转了格式，
+包袱还在。清洗只留白名单：signature/ftyp 规范化、jxll、
+codestream box 逐字节，验过的 c2pa jumb 只在你留
+provenance 时留。jxli 帧索引丢（偏移会撒谎），jhgm
+gain map 也丢，hdr 渲染可能变，抱歉。裸 codestream
+（没容器）原样通过，没东西可切。icc/方向/通道名在
+codestream 里面，是渲染数据，留着并警告，不审计。
+codestream 没完整前 box size 撒谎、jxlp 顺序乱或没标
+last：scrub 说不。
+488 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

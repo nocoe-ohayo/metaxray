@@ -23,10 +23,10 @@ const RULES: Array<{ re: RegExp; ruleId: RuleId; severity: Severity; remediation
   // Mode A deletes it, so report it (LOW) too.
   { re: /^(pHYs|JFIFDensity|XResolution|YResolution|ResolutionUnit|SvgDoctype|Gamma|PixelAspectRatio|ColorCorrectionTable|ImageOrigin|SequenceNumber)$/i, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip density/resolution metadata' },
   // Empty ID3 tag shell: no fields leaked, but scrub cuts it, so report it.
-  { re: /^(ID3v1Tag|ID3v2Tag|Tags|Attachments|Chapters)$/, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip the empty metadata carrier' },
+  { re: /^(ID3v1Tag|ID3v2Tag|Tags|Attachments|Chapters|FrameIndex)$/, ruleId: 'META-TEXT-009', severity: 'LOW', remediation: 'Strip the empty metadata carrier' },
   // CRC 对不上 = 内容不可信，不能当干净文件放行
   { re: /^CrcMismatch/, ruleId: 'META-UNACCOUNTED-010', severity: 'HIGH', remediation: 'Scrub rewrites chunk CRCs; verify image decodes' },
-  { re: /(JavaScript|ScriptCommand|EmbeddedFile|IncrementalUpdate|FormValue|Signature|Encrypted)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub drops attachments/scripts/form values and old revisions; encrypted/signed files are audit-only' },
+  { re: /(JavaScript|ScriptCommand|EmbeddedFile|JpegReconstruction|IncrementalUpdate|FormValue|Signature|Encrypted)/i, ruleId: 'META-TEXT-009', severity: 'HIGH', remediation: 'Scrub drops attachments/scripts/form values and old revisions; encrypted/signed files are audit-only' },
   // Free text is where people paste addresses, names and serials by hand.
   { re: /(Comment|Description|Title|Caption|Headline|Keywords|Subject|AnnotationText|PdfComment|PieceInfo|FormTooltip|Trapped|Info:|AncillaryChunk|UnknownChunk|UnknownBox|UnknownMarker|AppSegment|FreeBox|KeysBox|IlstBox|MimeItem|ItemName|ContentType|AggregatedTags|DuplicateChunk|ReservedBytes|NonZeroPad|PlainText|ApplicationExtension|UnknownExtension|UnknownTiffTag|DuplicateTiffTag|HostComputer|DocumentName|PageName|HandlerName|QuickTimeKey|SvgMetadata|EditorAttribute|SvgProcessingInstruction|UnknownFrame|PrivateFrame|UserText|JunkBytes|Lyrics|Album|Genre|ApeTag|Popularimeter|EmbeddedObject|UnknownElement|TrackName|ChapterName|LayerName|FileName|Filename|CodecName|InstrumentName|MarkerName|CuePoint|ProgramName|DeviceName)/i,
     ruleId: 'META-TEXT-009', severity: 'MEDIUM', remediation: 'Strip free-text / unknown metadata carriers' },

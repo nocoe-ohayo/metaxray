@@ -1,5 +1,32 @@
 # changelog
 
+## 1.24.0
+
+- jpeg xl now (.jxl, naked codestream + box container).
+  container diary: Exif box (gps/make/model/software/
+  thumbnail, junk in the tiff offset gap too), xml box xmp
+  (gps + secret scan), jumb c2pa (structure-verified, kept
+  only with provenance; fake jumb and brob-compressed jumb
+  dropped), brob brotli-compressed metadata boxes, uuid/
+  unknown/free/skip boxes, duplicate codestream carriers,
+  non-canonical ftyp, trailing bytes after the last box.
+  and jbrd jpeg reconstruction data, which rebuilds the
+  original .jpg byte for byte, metadata included: HIGH,
+  always dropped.
+- scrub is a whitelist rebuild: signature/ftyp canonical,
+  jxll (moved right after ftyp), jxlc/jxlp codestream
+  verbatim in order. jxli frame index and jhgm gain map
+  dropped with warnings. naked codestream passes through
+  byte-identical. codestream-internal icc/orientation/
+  extra-channel names kept verbatim, warned, not audited.
+  box size lying before the codestream is complete, jxlp
+  index out of order / no last piece / piece after last,
+  malformed jxll, no codestream: scrub refuses.
+- verified with real ffmpeg libjxl 64x48 (naked codestream
+  wrapped in a container with exif/xmp/jbrd injected):
+  scrubbed to 0 findings, framemd5 of decoded pixels
+  identical. 488 tests now.
+
 ## 1.23.0
 
 - hdr now (.hdr/.pic, radiance rgbe/xyze). header comments

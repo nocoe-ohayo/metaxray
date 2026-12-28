@@ -1,5 +1,20 @@
 # changelog
 
+## 1.24.1
+
+- fuzz round over every format (truncations, byte flips, lying
+  length fields, duplicated/swapped segments, marker planted in
+  metadata). found real ones: a uuid box's 16-byte usertype
+  counted as header, so mp4/heic/avif scrub zeroed the payload
+  and left the identifier (mp4 needed a second pass, heic
+  re-audited clean with it still there). unknown ancillary
+  chunks inside an icon png survived scrub, standalone png
+  dropped them. pdf/pnm/hdr header rebuilds re-encoded latin1
+  bytes as utf-8, so non-ascii bytes expanded and the file
+  grew again on every re-scrub (pdf binary comment too).
+  report ranges could point past eof (iloc extents, truncated
+  bmp dib). all fixed, 497 tests now.
+
 ## 1.24.0
 
 - jpeg xl now (.jxl, naked codestream + box container).

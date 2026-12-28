@@ -74,7 +74,10 @@ function walk(b: Uint8Array): Walk {
   }
 
   const dib = 14;
-  seg(dib, w.dibSize, 'DIB', 'structural', `BMP DIB header (${w.dibSize} bytes)`);
+  // Segment length is what's actually in the file; a truncated BMP
+  // used to report a DIB segment running past EOF.
+  seg(dib, Math.min(w.dibSize, Math.max(0, b.byteLength - dib)),
+    'DIB', 'structural', `BMP DIB header (${w.dibSize} bytes)`);
   let bpp = 0;
   let compression = 0;
   let colorsUsed = 0;

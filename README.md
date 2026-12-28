@@ -241,7 +241,7 @@ icc/orientation/channel names live inside the codestream,
 rendering data, kept and warned, not audited. box size
 lying before the codestream is complete, jxlp pieces out
 of order or never marked last: scrub says no.
-488 tests. i test a lot because parser bug = leak still there.
+497 tests. i test a lot because parser bug = leak still there.
 
 ![demo](docs/demo.gif)
 

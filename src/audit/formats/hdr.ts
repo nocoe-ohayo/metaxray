@@ -1,7 +1,7 @@
 import type { ParsedMedia, Result, Segment } from '../../types.js';
 import {
   ok, err, newTagSink, addTag, finishTags, capWarnings, pushSegment,
-  bytesPreview, LATIN1, maxDims,
+  bytesPreview, LATIN1, latin1Encode, maxDims,
 } from '../../types.js';
 import { classifyTags } from '../classifier.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
@@ -279,7 +279,9 @@ export function planHdrScrub(b: Uint8Array): Result<{
     return err('MALFORMED',
       `HDR: ${w.broken}; scrub refuses instead of guessing where pixels end`);
   }
-  const head = new TextEncoder().encode(
+  // latin1Encode: kept header lines came from LATIN1.decode;
+  // UTF-8 would expand non-ASCII bytes on every re-scrub.
+  const head = latin1Encode(
     `#?RADIANCE\n${w.keptLines.map((l) => `${l}\n`).join('')}\n${w.resolutionLine}\n`);
   const pixels = b.subarray(w.pixelStart, w.pixelEnd);
   const out = new Uint8Array(head.byteLength + pixels.byteLength);

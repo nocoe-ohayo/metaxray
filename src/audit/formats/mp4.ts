@@ -600,8 +600,14 @@ export function planMp4Scrub(b: Uint8Array, keepProvenance: boolean):
     if (keepProvenance && n.type === 'uuid' && uuidHex(b, n) === C2PA_UUID) {
       continue; // provenance is the user's call, kept by default
     }
+    // headerSize here is where zeroing starts: the box header proper.
+    // A uuid box's 16-byte usertype is payload once the box is renamed
+    // to free — counting it as header left the identifier bytes in
+    // the scrubbed file (re-audit flagged the nonzero free box, and
+    // only a second scrub pass actually removed them).
     freeAt.push({ offset: n.offset, size: n.size,
-      headerSize: n.headerSize, type: n.type });
+      headerSize: n.headerSize - (n.type === 'uuid' ? 16 : 0),
+      type: n.type });
     removed.push(n.path);
   }
   for (const z of zeroRanges) removed.push(z.label);

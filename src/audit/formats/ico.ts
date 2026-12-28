@@ -17,15 +17,14 @@ import { parsePng, crc32 } from './png.js';
 // their file offsets, secret scan sees them.
 //
 // Scrub rebuilds the directory: PNG entries get their metadata
-// chunks cut (same drop list as PNG Mode A, provenance/ICC per
-// the usual options), DIB entries get ppm zeroed and truncated
+// chunks cut (same classification as PNG Mode A, provenance/ICC
+// per the usual options), DIB entries get ppm zeroed and truncated
 // to header+palette+XOR+AND, reserved bytes zeroed, offsets
 // rewritten. Entry pointing inside the directory, overlapping
 // entries, or a DIB shorter than its header promises: scrub
 // refuses instead of rebuilding a broken icon.
 
 const MAX_ENTRIES = 256;
-const PNG_DROP = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME', 'pHYs', 'iCCP', 'caBX']);
 
 const u16le = (b: Uint8Array, o: number): number => b[o]! | (b[o + 1]! << 8);
 const u32le = (b: Uint8Array, o: number): number =>
@@ -179,21 +178,39 @@ export function parseIco(b: Uint8Array): Result<ParsedMedia> {
   });
 }
 
-// PNG Mode A chunk cut, icon-sized: same drop list, CRCs redone.
+// PNG Mode A chunk cut, icon-sized: same rules as standalone PNG,
+// CRCs redone. This used to be a short drop list (tEXt/eXIf/...),
+// so an unknown ancillary chunk inside an icon PNG — a carrier
+// standalone PNG scrub drops — survived icon scrub verbatim.
+// Classify with the real PNG parser instead: metadata/trailing/
+// duplicate chunks go, image chunks stay, ICC/provenance follow
+// the same options as PNG Mode A.
 function scrubIconPng(data: Uint8Array, keepIcc: boolean,
   keepProvenance: boolean): Uint8Array | null {
+  const inner = parsePng(data);
+  if (!inner.ok) return null;
   const parts: Uint8Array[] = [data.subarray(0, 8)];
-  let o = 8;
   let sawIend = false;
+  // Walk chunks, not segments: same-kind chunks coalesce into one
+  // segment (IDAT above all), and each chunk needs its own CRC.
+  let o = 8;
   while (o + 8 <= data.byteLength) {
     const len = ((data[o]! << 24) | (data[o + 1]! << 16)
       | (data[o + 2]! << 8) | data[o + 3]!) >>> 0;
     if (o + 12 + len > data.byteLength) return null;
     const type = String.fromCharCode(data[o + 4]!, data[o + 5]!, data[o + 6]!, data[o + 7]!);
-    const drop = PNG_DROP.has(type)
-      && !(keepIcc && type === 'iCCP')
-      && !(keepProvenance && type === 'caBX');
-    if (!drop) {
+    const s = inner.value.segments.find(
+      (x) => o >= x.offset && o < x.offset + x.length);
+    if (!s) return null;
+    if (type === 'IEND') sawIend = true;
+    const keep = !s.duplicate && (s.classification === 'image'
+      // Malformed critical chunks stay (standalone PNG rebuilds
+      // them canonical; an icon entry is not the place to guess,
+      // and dropping IHDR would break the icon outright).
+      || type === 'IHDR' || type === 'PLTE' || type === 'IEND'
+      || (keepIcc && type === 'iCCP' && s.icc === true)
+      || (keepProvenance && s.provenance === true));
+    if (keep) {
       const chunk = new Uint8Array(12 + len);
       chunk.set(data.subarray(o, o + 12 + len));
       new DataView(chunk.buffer).setUint32(8 + len,
@@ -201,7 +218,7 @@ function scrubIconPng(data: Uint8Array, keepIcc: boolean,
       parts.push(chunk);
     }
     o += 12 + len;
-    if (type === 'IEND') { sawIend = true; break; }
+    if (type === 'IEND') break;
   }
   if (!sawIend) return null;
   const total = parts.reduce((a, p) => a + p.byteLength, 0);

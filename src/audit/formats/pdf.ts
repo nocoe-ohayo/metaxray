@@ -1,6 +1,6 @@
 import type { ParsedMedia, Result, Segment, Tag } from '../../types.js';
 import {
-  ok, err, LATIN1, newTagSink, addTag, addTags, finishTags,
+  ok, err, LATIN1, latin1Encode, newTagSink, addTag, addTags, finishTags,
   capWarnings, pushSegment,
 } from '../../types.js';
 import { classifyTags } from '../classifier.js';
@@ -1488,8 +1488,11 @@ export function planPdfScrub(b: Uint8Array):
   }
 
   // Write it back: header, objects, plain xref table, trailer
-  // with no Info and no /ID.
-  const enc = new TextEncoder();
+  // with no Info and no /ID. latin1Encode, not TextEncoder: the
+  // header binary comment and any non-ASCII keyword bytes came
+  // from LATIN1.decode, and UTF-8 re-encoding expanded each of
+  // them (the file grew again on every re-scrub).
+  const enc = { encode: latin1Encode };
   const parts: Uint8Array[] = [];
   let size = 0;
   const push = (data: Uint8Array): void => {

@@ -68,6 +68,21 @@ export interface BoxNode {
 }
 export const boxPayload = (b: Uint8Array, n: BoxNode): Uint8Array =>
   b.subarray(n.offset + n.headerSize, n.offset + n.size);
+/** Box header proper, without the uuid usertype: those 16 bytes are
+ *  an identifier the user chose, i.e. metadata, not structure.
+ *  Zeroing/coverage/protection that used headerSize wholesale left
+ *  the usertype in scrubbed files while re-audit reported clean. */
+const boxHeaderLen = (n: BoxNode): number =>
+  n.headerSize - (n.type === 'uuid' ? 16 : 0);
+/** Tag range clamped into the file: an iloc extent can declare
+ *  offsets billions of bytes past EOF, and report consumers slice
+ *  [offset, offset+length]. The declared numbers stay in the tag
+ *  text; the range itself must be real. */
+const clampRange = (total: number, offset: number, length: number):
+    { offset: number; length: number } => {
+  const o = Math.min(Math.max(0, offset), total);
+  return { offset: o, length: Math.min(Math.max(0, length), total - o) };
+};
 
 const fourcc = (b: Uint8Array, o: number): string => asciiAt(b, o);
 const u32be = (b: Uint8Array, o: number): number =>
@@ -848,9 +863,9 @@ function heicCoverageIntervals(
       intervals.push({ offset: n.offset, length: n.size, classification: 'trailing', priority });
       return;
     }
-    intervals.push({ offset: n.offset, length: n.headerSize, classification: 'structural', priority });
-    const payloadAt = n.offset + n.headerSize;
-    const payloadLen = n.size - n.headerSize;
+    intervals.push({ offset: n.offset, length: boxHeaderLen(n), classification: 'structural', priority });
+    const payloadAt = n.offset + boxHeaderLen(n);
+    const payloadLen = n.size - boxHeaderLen(n);
     if (n.type === 'mdat' || n.type === 'idat') {
       // Payload is accounted only where an item/sample extent points
       // into it; the gaps are exactly what coverage exists to catch.
@@ -940,7 +955,7 @@ function protectedRanges(b: Uint8Array, roots: BoxNode[], items: HeifItem[],
   const out: Range[] = [];
   for (const n of flatten(roots)) {
     if (n.type === 'TRAILING') continue;
-    out.push({ offset: n.offset, length: n.headerSize });
+    out.push({ offset: n.offset, length: boxHeaderLen(n) });
     // 叶子结构 box 的 payload 也护着（ispe/hvcC/mvhd 这些）；
     // mdat/idat 不护，item 数据本来就住那儿。
     if (n.children.length === 0 && n.type !== 'mdat' && n.type !== 'idat'
@@ -1270,7 +1285,7 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
         addTag(sink, { key: `UnknownBoxitem-${item.type}`,
           value: `${item.type} item ${item.id} extent @${e.offset}+${e.length} `
             + (!inside ? 'outside mdat/idat' : 'overlaps image/structural data'),
-          offset: e.offset, length: e.length });
+          ...clampRange(b.byteLength, e.offset, e.length) });
         break;
       }
     }
@@ -1315,13 +1330,13 @@ export function parseIsobmff(b: Uint8Array): Result<ParsedMedia> {
     // reported under its own rule, not as a generic unknown carrier.
     const provHits = extentZero ? [] : itemProvenance(b, item);
     if (provHits.length > 0) {
-      const at = first ? { offset: first.offset, length: first.length } : { offset: 0, length: 0 };
+      const at = first ? clampRange(b.byteLength, first.offset, first.length) : { offset: 0, length: 0 };
       for (const hit of provHits) {
         addTag(sink, { key: provenanceTagKey(hit), value: provenanceTagValue(hit), ...at });
       }
     }
     if (cat !== 'image' && !extentZero && provHits.length === 0) {
-      const at = first ? { offset: first.offset, length: first.length } : { offset: 0, length: 0 };
+      const at = first ? clampRange(b.byteLength, first.offset, first.length) : { offset: 0, length: 0 };
       if (cat === 'thumbnail') {
         addTag(sink, { key: 'ThumbnailItem', value: `${item.type} item ${item.id}`, ...at });
       } else if (cat === 'mime') {
@@ -1570,7 +1585,9 @@ export function planIsobmffScrub(
       if (keepProvenance && boxProvenance(b, n).length > 0) {
         warnings.push(`Provenance box ${n.type} kept (your choice; strip provenance to remove it).`);
       } else {
-        zero(n.offset + n.headerSize, n.size - n.headerSize, n.type);
+        // boxHeaderLen, not headerSize: a uuid usertype is an
+        // identifier and goes with the payload.
+        zero(n.offset + boxHeaderLen(n), n.size - boxHeaderLen(n), n.type);
       }
     } else if (n.type === 'iloc') {
       const { tailOffset, tailLength } = parseIloc(b, n, []);

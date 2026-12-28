@@ -204,7 +204,7 @@ gain map 也丢，hdr 渲染可能变，抱歉。裸 codestream
 codestream 里面，是渲染数据，留着并警告，不审计。
 codestream 没完整前 box size 撒谎、jxlp 顺序乱或没标
 last：scrub 说不。
-488 个测试。测得多是因为解析器有 bug = 泄漏还在。
+497 个测试。测得多是因为解析器有 bug = 泄漏还在。
 
 ![demo](docs/demo.gif)
 

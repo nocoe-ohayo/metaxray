@@ -1,7 +1,7 @@
 import type { ParsedMedia, Result, Segment } from '../../types.js';
 import {
   ok, err, newTagSink, addTag, finishTags, capWarnings, pushSegment,
-  bytesPreview, LATIN1,
+  bytesPreview, LATIN1, latin1Encode,
 } from '../../types.js';
 import { classifyTags } from '../classifier.js';
 import { computeCoverage, segmentIntervals, unaccountedFinding } from '../coverage.js';
@@ -394,7 +394,9 @@ export function planPnmScrub(b: Uint8Array): Result<{
   if (w.comments.length > 0) removed.push('COMMENT');
   if (w.pamFields.length > 0) removed.push('PAM-FIELD');
   if (w.headerEnd + w.rasterLength < b.byteLength) removed.push('TRAILING');
-  const enc = new TextEncoder();
+  // latin1Encode: TUPLTYPE came from LATIN1.decode; UTF-8 would
+  // expand non-ASCII bytes and grow the file on every re-scrub.
+  const enc = { encode: latin1Encode };
   let head: string;
   if (w.subtype === 7) {
     head = `P7\nWIDTH ${w.width}\nHEIGHT ${w.height}\nDEPTH ${w.depth}\n`

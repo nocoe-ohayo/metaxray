@@ -171,6 +171,12 @@ export function capWarnings(warnings: string[]): string[] {
 }
 /** Shared decoder: decode() without {stream:true} is stateless, safe to reuse. */
 export const LATIN1 = new TextDecoder('latin1');
+/** Inverse of LATIN1 for rebuilt headers: strings that came from
+ *  LATIN1.decode must go back byte for byte. TextEncoder would
+ *  UTF-8-expand every byte >= 0x80, corrupting the value and
+ *  growing the file again on every re-scrub. */
+export const latin1Encode = (s: string): Uint8Array =>
+  Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
 export function previewText(s: string, max = 80): string {
   // Cap before the regex: a hostile EXIF string can be ~1M chars, and the
   // preview only ever shows `max` of them. Replacement is 1:1, so slicing
